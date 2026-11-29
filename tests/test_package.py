@@ -34,6 +34,7 @@ def test_top_level_exports_resolve():
         "hashes",
         "numtheory",
         "prng",
+        "registry",
         "results",
         "rsa",
         "solve",
