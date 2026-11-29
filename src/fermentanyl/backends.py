@@ -236,10 +236,17 @@ def _pickle_hint(exc: BaseException, func: Callable[..., Any]) -> ValueError:
 
 
 def _is_pickle_failure(exc: BaseException) -> bool:
-    """Did this exception come from shipping the callable to a worker?"""
+    """Did this exception come from shipping the callable to a worker?
+
+    Python 3.12+ raises :class:`pickle.PicklingError`; 3.10 and 3.11 raise
+    ``AttributeError: Can't pickle local object ...`` from
+    ``multiprocessing.reduction``, so the message has to be inspected too.
+    """
     if isinstance(exc, pickle.PicklingError | BrokenExecutor):
         return True
-    return isinstance(exc, TypeError) and "pickle" in str(exc)
+    if isinstance(exc, AttributeError | TypeError):
+        return "pickle" in str(exc)
+    return False
 
 
 def run_with_timeout(

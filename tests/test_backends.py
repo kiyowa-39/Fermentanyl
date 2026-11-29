@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pickle
 import subprocess
 import sys
 import time
@@ -29,7 +30,7 @@ from fermentanyl.errors import (
 )
 
 
-def _sleep_past_deadline():
+def _sleep_past_deadline(_item=None):
     time.sleep(30)
     return "late"
 
@@ -103,6 +104,16 @@ def test_run_with_timeout_kills_an_attack_that_outlives_it():
 def test_run_with_timeout_rejects_local_callables():
     with pytest.raises(ValueError, match="module-level"):
         run_with_timeout(lambda: None, timeout=5)
+
+
+def test_pickle_failures_are_recognised_across_python_versions():
+    assert backends_module._is_pickle_failure(pickle.PicklingError("nope"))
+    assert backends_module._is_pickle_failure(
+        AttributeError("Can't pickle local object 'x'")
+    )
+    assert backends_module._is_pickle_failure(TypeError("cannot pickle 'X' object"))
+    assert not backends_module._is_pickle_failure(AttributeError("boom"))
+    assert not backends_module._is_pickle_failure(TypeError("bad argument"))
 
 
 @pytest.mark.parametrize(("timeout", "error"), [(0, ValueError), (-1, ValueError)])
