@@ -1,4 +1,4 @@
-# fermentanyl
+# Fermentanyl
 
 [![PyPI](https://img.shields.io/pypi/v/fermentanyl.svg)](https://pypi.org/project/fermentanyl/)
 [![Python versions](https://img.shields.io/pypi/pyversions/fermentanyl.svg)](https://pypi.org/project/fermentanyl/)
@@ -7,7 +7,7 @@
 
 A CTF-oriented crypto toolkit: RSA attacks, block-cipher oracles, elliptic-curve
 arithmetic, classical ciphers, hash length extension, PRNG recovery, and a small
-auto-detection helper.
+auto-detection helper. May include grapes.
 
 The API is callback-friendly, so a socket wrapper fits directly into the oracle
 attacks, and every attack verifies its result before returning it.
@@ -29,9 +29,8 @@ attacks, and every attack verifies its result before returning it.
 ## The name
 
 `fermentanyl` is a portmanteau of **ferment** and the chemistry suffix
-**-anyl** (as in a generic reagent name). It is meant to sound like a made-up
-lab chemical. It is **not** a drug name and has nothing to do with fentanyl or
-pharmacology. If the spelling is awkward in your environment, import it under an
+**-anyl** (as in a generic reagent name). It is **not** a drug name and has nothing to do with fentanyl or
+pharmacology. If the spelling is awkward in your environment, you can import it under an
 alias:
 
 ```python
