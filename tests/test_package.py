@@ -27,6 +27,7 @@ def test_top_level_exports_resolve():
     "module_name",
     [
         "aes",
+        "backends",
         "classical",
         "dh",
         "ecc",
@@ -34,6 +35,8 @@ def test_top_level_exports_resolve():
         "hashes",
         "numtheory",
         "prng",
+        "registry",
+        "results",
         "rsa",
         "solve",
         "utils",
@@ -50,3 +53,23 @@ def test_py_typed_marker_is_shipped():
 
     package_dir = Path(fermentanyl.__file__).parent
     assert (package_dir / "py.typed").is_file()
+
+
+def test_attacks_still_return_bare_values():
+    """The registry adds metadata; it must not change what attacks return."""
+    from fermentanyl import rsa
+    from fermentanyl.results import AttackResult, Attempt
+
+    primes = rsa.fermat_factor(1009 * 1013)
+    assert primes == (1009, 1013)
+    assert isinstance(primes, tuple)
+    assert not isinstance(primes, Attempt | AttackResult)
+
+    root = rsa.small_e_root(42**3, 3)
+    assert root == 42
+    assert isinstance(root, int)
+
+    moduli = [3233, 3299, 3467]
+    broadcast = rsa.hastad_broadcast([pow(42, 3, n) for n in moduli], 3, moduli)
+    assert broadcast == 42
+    assert isinstance(broadcast, int)

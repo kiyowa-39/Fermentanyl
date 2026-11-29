@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `fermentanyl.results`: `Attempt` and `AttackResult` records with confidence,
+  elapsed time and failure reasons, plus a `Budget` that combines a global
+  deadline with a per-attack timeout.
+- `fermentanyl.registry`: a declarative `Attack` catalogue (name, category,
+  inputs, cost, preconditions, optional dependencies, `needs_oracle`) seeded
+  with the five RSA attacks that already have known-answer tests, and
+  `find`/`select` filters for the solver.
+- `fermentanyl.backends`: capability probing for `gmpy2`, `fpylll`,
+  `python-flint` and SageMath, `load()` with install hints, process-based
+  `run_with_timeout`/`map_parallel` that kill runaway workers, and a
+  `run_sage` subprocess bridge that passes numbers as argv instead of code.
+- `AttackTimeout`, raised when an attack, budget or backend call runs out of
+  time.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added

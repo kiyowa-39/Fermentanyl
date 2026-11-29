@@ -2,6 +2,7 @@
 
 __all__ = [
     "AttackNotApplicable",
+    "AttackTimeout",
     "FermentanylError",
     "MissingDependencyError",
     "OracleError",
@@ -22,3 +23,7 @@ class OracleError(FermentanylError):
 
 class MissingDependencyError(FermentanylError, ImportError):
     """An optional dependency is needed for the requested operation."""
+
+
+class AttackTimeout(FermentanylError, TimeoutError):
+    """An attack, budget or backend call exceeded its allotted time."""
