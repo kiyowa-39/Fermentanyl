@@ -460,12 +460,46 @@ full docstring with types, arguments, return value, and an example.
 | --- | --- | --- |
 | `solve`, `auto_solve` | `solve(data, *, max_depth=10, try_classical=True)` | `{"kind": str, "value": object, "details": dict}` |
 
+### `fermentanyl.results`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `Attempt` | `Attempt.ok(attack, value, *, elapsed=0.0, confidence=1.0)`, `Attempt.failed(attack, reason, *, elapsed=0.0)`, `Attempt.not_run(attack, reason, *, elapsed=0.0)` | one attempt: `status`, `value`, `confidence`, `elapsed`, `failure` |
+| `AttackResult` | `AttackResult.from_attempts(attempts, *, elapsed=None)` | best result, with `tried`, `succeeded` and `as_dict()` |
+| `Budget` | `Budget(total=None, per_attack=None)` | `.remaining()`, `.expired()`, `.timeout_for(default=None)`; raises `AttackTimeout` when spent |
+
+### `fermentanyl.registry`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `Attack` | `Attack(name, category, func, summary, input_types, *, cost="moderate", optional_deps=(), preconditions=(), needs_oracle=False)` | metadata record with `.available`, `.missing_deps`, `.as_dict()` |
+| `attacks` | `attacks()` | `tuple[Attack, ...]` in declaration order |
+| `get` | `get(name)` | `Attack`; `ValueError` listing known names |
+| `select` | `select(catalog, *, category=None, inputs=None, max_cost=None, include_oracles=False, available_only=False)` | `list[Attack]` |
+| `find` | `find(**filters)` | `select(attacks(), ...)` |
+| `categories` | `categories()` | sorted category names |
+
+### `fermentanyl.backends`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `Backend` | `Backend(name, module, purpose, install, executable=None)` | capability record with `.available` |
+| `backends` | `backends()` | `tuple[Backend, ...]` |
+| `available` | `available()` | names of the backends usable right now |
+| `has` | `has(name)` | `bool` |
+| `load` | `load(name)` | module; `MissingDependencyError` with the install command |
+| `run_with_timeout` | `run_with_timeout(func, *args, timeout, **kwargs)` | result of `func`; `AttackTimeout` kills the worker process |
+| `map_parallel` | `map_parallel(func, items, *, workers=None, timeout=None)` | `list` of results in input order |
+| `sage_available` | `sage_available(*, binary="sage")` | `bool` |
+| `run_sage` | `run_sage(script, *, timeout, params=(), binary="sage")` | stdout `str`; parameters travel as argv, never as code |
+
 ### Errors
 
 | Exception | Meaning |
 | --- | --- |
 | `FermentanylError` | Base class for library-specific errors |
 | `AttackNotApplicable` | The attack's preconditions are not met; subclass of `ValueError` |
+| `AttackTimeout` | An attack, budget or backend call ran out of time; subclass of `TimeoutError` |
 | `MissingDependencyError` | An optional dependency is needed; subclass of `ImportError` |
 | `OracleError` | A callback oracle failed or contradicted itself |
 
