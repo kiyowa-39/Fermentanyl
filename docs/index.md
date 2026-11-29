@@ -1,0 +1,38 @@
+# fermentanyl documentation
+
+Short, task-focused notes for each module. The [README](../README.md) has the
+full function table and installation instructions.
+
+| Module | What it covers |
+| --- | --- |
+| [`utils`](utils.md) | Forgiving conversions, XOR, block splitting, text scoring |
+| [`numtheory`](numtheory.md) | CRT, modular roots, discrete logs, factoring |
+| [`rsa`](rsa.md) | Key parsing, factoring and RSA attacks |
+| [`aes`](aes.md) | AES modes, PKCS#7, padding oracle and ECB byte-at-a-time |
+| [`dh`](dh.md) | Diffie-Hellman, ElGamal and small-subgroup attacks |
+| [`ecc`](ecc.md) | Curve arithmetic, ECDSA and ECC oracle attacks |
+| [`classical`](classical.md) | Caesar, Vigenere, substitution, affine, Playfair, encodings |
+| [`hashes`](hashes.md) | Hash identification, length extension, CRC forging, cracking |
+| [`prng`](prng.md) | LCG parameter recovery and MT19937 state cloning |
+| [`solve`](solve.md) | Heuristic challenge-data triage |
+
+## General conventions
+
+- Bytes-like inputs are accepted almost everywhere; strings are UTF-8 unless a
+  function explicitly documents a hex mode.
+- Attacks that need a live challenge take a plain Python callback. Exceptions
+  from the callback are wrapped in `OracleError` where the attack can continue
+  meaningfully.
+- Precondition failures raise `AttackNotApplicable`, a subclass of `ValueError`.
+- Optional dependencies raise `MissingDependencyError` with the install command
+  in the message.
+- Oracle callbacks that fail or contradict themselves raise `OracleError`.
+- `auto_solve`, `dictionary_attack`, and `brute_force_attack` are aliases for
+  `solve`, `crack_hash`, and `brute_force_hash` respectively.
+
+## Project
+
+- [Installation and quickstart](../README.md)
+- [Changelog](../CHANGELOG.md)
+- [Contributing](../CONTRIBUTING.md)
+- [Security policy](../SECURITY.md)

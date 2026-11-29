@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-28
+
+### Added
+
+- `fermentanyl.utils`: forgiving int/bytes/hex conversions, XOR helpers,
+  repeating-key XOR breaking, block splitting, and English scoring.
+- `fermentanyl.numtheory`: extended GCD, modular inverse, CRT with non-coprime
+  moduli, Tonelli-Shanks, integer roots, BSGS/Pollard-rho discrete logs, and
+  sympy-backed primality/factoring helpers.
+- `fermentanyl.rsa`: PEM key loading, raw key wrappers, common-modulus and
+  Hastad broadcast attacks, small-e root, Wiener and Boneh-Durfee small-`d`
+  attacks, Fermat, Pollard p-1, Williams p+1, batch GCD, Franklin-Reiter, CRT
+  fault recovery, multi-prime factoring from `(n, e, d)`, Bleichenbacher, and
+  LSB-oracle attacks.
+- `fermentanyl.aes`: PKCS#7 helpers, ECB/CBC/CTR/GCM wrappers, ECB detection,
+  CBC padding-oracle decryption, ECB byte-at-a-time recovery, CBC bit-flipping,
+  CTR/GCM nonce-reuse recovery, CTR forgery, and RC4.
+- `fermentanyl.ecc`: short-Weierstrass curves, secp256k1 and P-256 parameters,
+  ECDSA signing/verification, nonce-reuse and known-nonce recovery, BSGS,
+  Pohlig-Hellman, singular-curve mapping, small-subgroup and invalid-curve
+  attacks.
+- `fermentanyl.classical`: Caesar, Vigenere, substitution breaking, affine,
+  Atbash, rail fence, Playfair, Bacon, Base16/Base32/Base64/URL helpers, and
+  nested encoding detection.
+- `fermentanyl.hashes`: hash identification, MD5/SHA-1/SHA-256/SHA-512 length
+  extension, CRC-32 forging, dictionary cracking, and brute-force cracking.
+- `fermentanyl.prng`: LCG parameter recovery and MT19937 state cloning.
+- `fermentanyl.dh`: Diffie-Hellman shared secrets, ElGamal, and small-subgroup
+  exponent recovery.
+- `fermentanyl.solve`: heuristic auto-detection for RSA material, encodings,
+  hashes, Caesar shifts, single-byte XOR, and raw data.
+- Type hints throughout and a `py.typed` marker.
+- Per-module documentation under `docs/`, including a full README function
+  reference with signatures, return values, aliases, and failure behavior.
+
+[Unreleased]: https://github.com/kiyowa-39/fermentanyl/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kiyowa-39/fermentanyl/releases/tag/v0.1.0

@@ -1,0 +1,120 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fermentanyl"
+dynamic = ["version"]
+description = "A CTF-oriented crypto toolkit for RSA, AES, ECC, DH, hashes and PRNG attacks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "fermentanyl contributors" }]
+keywords = [
+    "cryptography",
+    "ctf",
+    "capture-the-flag",
+    "rsa",
+    "aes",
+    "ecc",
+    "classical-ciphers",
+    "hash-length-extension",
+    "prng",
+    "crc32",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Security :: Cryptography",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pycryptodome>=3.20",
+    "sympy>=1.12",
+]
+
+[project.optional-dependencies]
+# gmpy2 is not required: numtheory falls back to pure Python when it is absent.
+fast = ["gmpy2>=2.1"]
+# Boneh-Durfee needs an LLL implementation. We do not ship a hand-written LLL.
+lattice = ["fpylll>=0.6"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "build>=1.2",
+    "twine>=5",
+]
+
+[project.urls]
+Homepage = "https://github.com/kiyowa-39/fermentanyl"
+Documentation = "https://github.com/kiyowa-39/fermentanyl/blob/main/docs/index.md"
+Repository = "https://github.com/kiyowa-39/fermentanyl"
+Issues = "https://github.com/kiyowa-39/fermentanyl/issues"
+Changelog = "https://github.com/kiyowa-39/fermentanyl/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/fermentanyl/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fermentanyl"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/docs",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
+    "/SECURITY.md",
+    "/pyproject.toml",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+    ".pytest_cache",
+    ".ruff_cache",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q -ra --strict-markers --strict-config"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "RUF",
+    "SIM",
+    "C4",
+    "PIE",
+    "PERF",
+    "FURB",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Yoda conditions read naturally in arithmetic assertions.
+"tests/*" = ["SIM300"]
