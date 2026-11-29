@@ -27,6 +27,7 @@ def test_top_level_exports_resolve():
     "module_name",
     [
         "aes",
+        "backends",
         "classical",
         "dh",
         "ecc",

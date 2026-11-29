@@ -6,6 +6,7 @@ __version__ = "0.1.0"
 
 from . import (
     aes,
+    backends,
     classical,
     dh,
     ecc,
@@ -35,6 +36,7 @@ __all__ = [
     "__version__",
     "aes",
     "auto_solve",
+    "backends",
     "classical",
     "dh",
     "ecc",
