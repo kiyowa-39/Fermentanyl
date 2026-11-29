@@ -111,6 +111,9 @@ def test_pickle_failures_are_recognised_across_python_versions():
     assert backends_module._is_pickle_failure(
         AttributeError("Can't pickle local object 'x'")
     )
+    assert backends_module._is_pickle_failure(
+        AttributeError("Can't get local object 'x'")
+    )
     assert backends_module._is_pickle_failure(TypeError("cannot pickle 'X' object"))
     assert not backends_module._is_pickle_failure(AttributeError("boom"))
     assert not backends_module._is_pickle_failure(TypeError("bad argument"))

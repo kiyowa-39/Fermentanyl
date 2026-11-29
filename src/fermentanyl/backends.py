@@ -238,15 +238,25 @@ def _pickle_hint(exc: BaseException, func: Callable[..., Any]) -> ValueError:
 def _is_pickle_failure(exc: BaseException) -> bool:
     """Did this exception come from shipping the callable to a worker?
 
-    Python 3.12+ raises :class:`pickle.PicklingError`; 3.10 and 3.11 raise
-    ``AttributeError: Can't pickle local object ...`` from
-    ``multiprocessing.reduction``, so the message has to be inspected too.
+    The wording differs by version: 3.10/3.11 say "Can't pickle local object",
+    3.12/3.13 say "Can't get local object" and 3.14+ raise ``PicklingError``.
     """
     if isinstance(exc, pickle.PicklingError | BrokenExecutor):
         return True
     if isinstance(exc, AttributeError | TypeError):
-        return "pickle" in str(exc)
+        text = str(exc)
+        return "pickle" in text or "local object" in text
     return False
+
+
+def _check_picklable(
+    func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> None:
+    """Fail early, with a stable message, when the call cannot reach a worker."""
+    try:
+        pickle.dumps((func, args, kwargs))
+    except Exception as exc:
+        raise _pickle_hint(exc, func) from exc
 
 
 def run_with_timeout(
@@ -282,6 +292,7 @@ def run_with_timeout(
     if not callable(func):
         raise TypeError(f"func must be callable, got {type(func).__name__}")
     timeout = _check_timeout(timeout)
+    _check_picklable(func, args, kwargs)
     pool = ProcessPoolExecutor(max_workers=1)
     try:
         future = pool.submit(func, *args, **kwargs)
@@ -338,6 +349,7 @@ def map_parallel(
     count = workers if workers is not None else min(len(pending), os.cpu_count() or 1)
     if count < 1:
         raise ValueError("workers must be at least 1")
+    _check_picklable(func, tuple(pending), {})
     pool = ProcessPoolExecutor(max_workers=count)
     try:
         futures = [pool.submit(func, item) for item in pending]
