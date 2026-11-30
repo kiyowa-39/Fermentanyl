@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -151,12 +152,16 @@ def ensure_release_branch(version: str) -> None:
         raise ReleaseError(f"tag {tag} already exists")
 
 
-def run_checks() -> None:
-    """Run the same gate as CI, then build and validate the artifacts."""
+def run_gate() -> None:
+    """Run the same checks as CI."""
     for command in _CHECKS:
         print(f"+ {' '.join(command)}")
         run(*command, capture=False)
 
+
+def build_artifacts() -> None:
+    """Build the bumped tree and validate the sdist and wheel."""
+    shutil.rmtree(ROOT / "dist", ignore_errors=True)
     print("+ python -m build")
     run(sys.executable, "-m", "build", capture=False)
     artifacts = sorted((ROOT / "dist").glob("*"))
@@ -239,11 +244,23 @@ def main(argv: list[str] | None = None) -> int:
 
     ensure_release_branch(version)
     if not args.no_checks:
-        run_checks()
+        run_gate()
 
     INIT.write_text(updated_init)
     CHANGELOG.write_text(updated_changelog)
     print(f"Updated {INIT.relative_to(ROOT)} and {CHANGELOG.relative_to(ROOT)}.")
+
+    if not args.no_checks:
+        try:
+            build_artifacts()
+        except ReleaseError:
+            print(
+                "Release files are left modified; restore them with:\n"
+                f"  git checkout -- {INIT.relative_to(ROOT)} "
+                f"{CHANGELOG.relative_to(ROOT)}"
+            )
+            raise
+
     commit_and_push(version)
 
     if args.no_publish:
