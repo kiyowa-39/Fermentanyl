@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `scripts/release.py`: one-command release helper that runs the gate, bumps
+  `__version__`, updates `CHANGELOG.md`, tags the commit, pushes and creates
+  the GitHub release; `docs/releasing.md` documents PyPI trusted publishing,
+  the manual fallback and troubleshooting.
 - `fermentanyl.results`: `Attempt` and `AttackResult` records with confidence,
   elapsed time and failure reasons, plus a `Budget` that combines a global
   deadline with a per-attack timeout.
@@ -29,6 +33,12 @@ All notable changes to this project are documented here. The format is based on
 - `fermentanyl.cli`: the `ferm` console script with `ferm solve` and
   `ferm rsa`, `--json`/`--verbose`/`--explain`, verified cheapest-first attack
   sweeps, per-attack and global budgets, and process-parallel execution.
+
+### Changed
+
+- The `Publish` workflow verifies that the release tag matches the built
+  version, can be run manually with a tag, publishes PEP 740 attestations,
+  and refuses to cancel an upload already in progress.
 
 ## [0.1.0] - 2026-11-28
 

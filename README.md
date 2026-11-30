@@ -596,6 +596,10 @@ python -m build
 twine check dist/*
 ```
 
+Cut a release from `main` with `python scripts/release.py --bump patch`; it
+runs the checks, updates the version and changelog, tags the commit and
+triggers the PyPI upload. See [`docs/releasing.md`](docs/releasing.md).
+
 The package is typed and ships a `py.typed` marker. Tests run without the
 optional `gmpy2` and `fpylll` dependencies; the missing-dependency paths are
 tested explicitly.

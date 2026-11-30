@@ -40,5 +40,6 @@ full function table and installation instructions.
 
 - [Installation and quickstart](../README.md)
 - [Changelog](../CHANGELOG.md)
+- [Releasing](releasing.md)
 - [Contributing](../CONTRIBUTING.md)
 - [Security policy](../SECURITY.md)
