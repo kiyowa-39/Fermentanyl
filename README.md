@@ -19,7 +19,7 @@ attacks, and every attack verifies its result before returning it.
 
 ## Status
 
-- **Alpha** (`0.1.x`). The API is usable but may change between minor releases.
+- **Alpha** (`0.2.x`). The API is usable but may change between minor releases.
 - **Python 3.10+**; CI covers 3.10 through 3.15.
 - Base dependencies are `pycryptodome` and `sympy`.
 - `gmpy2` is optional and accelerates big-integer roots; a pure-Python fallback
