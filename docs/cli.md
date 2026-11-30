@@ -20,9 +20,9 @@ ferm solve - --no-classical          # read standard input
 
 `ferm solve` prints the detected `kind`, the recovered value and, with
 `--verbose` or `--explain`, the detection details. `--json` emits a
-JSON-safe object (bytes become hex). `--explain` also lists the detection
-order. The exit status is `0` when something other than raw bytes was
-identified and `1` for raw input.
+JSON-safe object (bytes become hex). `--explain` also prints the classifier's
+best guess and lists the detection order. The exit status is `0` when something
+other than raw bytes was identified and `1` for raw input.
 
 ## Run RSA attacks
 
