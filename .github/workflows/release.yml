@@ -4,15 +4,26 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish (for example v0.2.0)"
+        required: true
 
 permissions:
   contents: read
+
+concurrency:
+  # Never cancel an upload that is already talking to PyPI.
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -28,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -49,11 +62,38 @@ jobs:
       name: pypi
       url: https://pypi.org/p/fermentanyl
     permissions:
+      contents: read
       id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: dist
-          path: dist
+          path: dist/
+      - name: Verify the tag matches the built version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_TAG}" ]; then
+            echo "::error::no release tag; run this workflow from a published release"
+            exit 1
+          fi
+          artifact="$(ls dist/fermentanyl-*.tar.gz 2>/dev/null | head -n1 || true)"
+          if [ -z "${artifact}" ]; then
+            echo "::error::no fermentanyl sdist found in dist/"
+            exit 1
+          fi
+          built="$(basename "${artifact}" .tar.gz)"
+          built="${built#fermentanyl-}"
+          if [ "${RELEASE_TAG#v}" != "${built}" ]; then
+            echo "::error::tag ${RELEASE_TAG} does not match built version ${built}"
+            exit 1
+          fi
+          test -f "dist/fermentanyl-${built}-py3-none-any.whl"
+          echo "Publishing ${built} from ${RELEASE_TAG}"
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: true
+          print-hash: true
