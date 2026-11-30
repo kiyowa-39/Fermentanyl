@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- The build backend is now `scikit-build-core` instead of `hatchling`, which is
+  the prerequisite for the optional C++ extension. The version still comes from
+  `__version__` in `src/fermentanyl/__init__.py` (via the
+  `scikit_build_core.metadata.regex` dynamic-metadata provider), the wheel is
+  still `py3-none-any`, and the sdist contents are unchanged; `python -m build`
+  and `scripts/release.py` keep working without edits.
+
 ### Fixed
 
 - `scripts/release.py` now runs the gate first, then bumps the version, then

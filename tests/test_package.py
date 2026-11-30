@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import importlib
+import re
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
 import pytest
 
 import fermentanyl
+
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def test_version_matches_installed_metadata():
@@ -16,6 +20,37 @@ def test_version_matches_installed_metadata():
     except PackageNotFoundError:
         pytest.skip("fermentanyl is not installed as a distribution")
     assert installed == fermentanyl.__version__
+
+
+def test_build_backend_reads_the_version_from_the_package():
+    """The version has one source: ``__version__`` in the package ``__init__``.
+
+    scikit-build-core resolves it through the ``[[tool.dynamic-metadata]]``
+    regex provider; ``scripts/release.py`` bumps the same line. If either half
+    drifts, the released wheel silently gets the wrong version.
+    """
+    text = PYPROJECT.read_text(encoding="utf-8")
+    assert 'build-backend = "scikit_build_core.build"' in text
+    assert 'input = "src/fermentanyl/__init__.py"' in text
+
+    pattern = re.search(r"regex = '([^']+)'", text)
+    assert pattern is not None, "pyproject.toml has no regex provider setting"
+    init = (PYPROJECT.parent / "src" / "fermentanyl" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(pattern.group(1), init, re.MULTILINE)
+    assert match is not None, "the version provider regex does not match __init__.py"
+    assert match.group("value") == fermentanyl.__version__
+
+
+def test_wheel_is_pure_python_until_the_native_extension_exists():
+    """Keep the pure-Python wheel contract until CMake sources are added."""
+    text = PYPROJECT.read_text(encoding="utf-8")
+    native_sources = PYPROJECT.parent / "src" / "fermentanyl" / "native"
+    if native_sources.is_dir():
+        assert "wheel.cmake = false" not in text
+    else:
+        assert "wheel.cmake = false" in text
 
 
 def test_top_level_exports_resolve():
@@ -53,8 +88,6 @@ def test_module_exports_resolve(module_name):
 
 
 def test_py_typed_marker_is_shipped():
-    from pathlib import Path
-
     package_dir = Path(fermentanyl.__file__).parent
     assert (package_dir / "py.typed").is_file()
 
