@@ -21,6 +21,14 @@ All notable changes to this project are documented here. The format is based on
   `run_sage` subprocess bridge that passes numbers as argv instead of code.
 - `AttackTimeout`, raised when an attack, budget or backend call runs out of
   time.
+- `fermentanyl.extract`: `parse_values` for `n = 0x...`-style text,
+  `extract_rsa` for JSON and Base64-wrapped JSON, PEM/DER key parsing, and
+  `extract`/`extract_file` triage that never raises on unparseable bytes.
+- `fermentanyl.flags`: `find_flags`, `first_flag` and `has_flag` for
+  `flag{}`/`CTF{}`/event prefixes and custom regular expressions.
+- `fermentanyl.cli`: the `ferm` console script with `ferm solve` and
+  `ferm rsa`, `--json`/`--verbose`/`--explain`, verified cheapest-first attack
+  sweeps, per-attack and global budgets, and process-parallel execution.
 
 ## [0.1.0] - 2026-11-28
 

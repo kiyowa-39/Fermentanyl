@@ -42,6 +42,7 @@ import fermentanyl as ferm
 - [Installation](#installation)
 - [Quickstart](#quickstart)
 - [Auto-detection](#auto-detection)
+- [Command line](#command-line)
 - [Callback-driven attacks](#callback-driven-attacks)
 - [Failure behavior](#failure-behavior)
 - [Scope and limitations](#scope-and-limitations)
@@ -154,6 +155,35 @@ solve("5d41402abc4b2a76b9719d911017c592")
 `encoding`, `hash`, `caesar`, `xor`, `text`, or `raw`. The function returns a
 dictionary with `kind`, `value`, and `details`; it does not raise when it cannot
 identify the input.
+
+## Command line
+
+Installing the package creates `ferm`, a small front end for triage and the
+registered attacks:
+
+```bash
+ferm solve challenge.txt
+ferm solve challenge.txt --json --explain
+ferm rsa --n 3233 --e 17 --c 2790
+ferm rsa --n 3233 --json --verbose
+ferm rsa --n 3233 --e 17 --c 2790 --jobs 2
+```
+
+`ferm rsa` runs matching registry attacks cheapest-first, verifies their results
+and records skipped optional dependencies. `--timeout` and `--budget` enforce
+per-attack and global limits; `--jobs` uses worker processes. See
+[`docs/cli.md`](docs/cli.md) for the full option list.
+
+Raw challenge files can also be parsed without the CLI:
+
+```python
+from fermentanyl.extract import extract_file, extract_rsa
+from fermentanyl.flags import find_flags
+
+extract_rsa("n = 0x0ca1\ne = 65537")
+extract_file("output.txt")["kind"]
+find_flags("the answer is CTF{grapes}")
+```
 
 ## Callback-driven attacks
 
@@ -459,6 +489,32 @@ full docstring with types, arguments, return value, and an example.
 | Function | Signature | Returns |
 | --- | --- | --- |
 | `solve`, `auto_solve` | `solve(data, *, max_depth=10, try_classical=True)` | `{"kind": str, "value": object, "details": dict}` |
+
+### `fermentanyl.extract`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `parse_values` | `parse_values(data, *, fields=RSA_FIELDS)` | `dict[str, int]` from `n = ...`/`n: ...` text |
+| `extract_rsa` | `extract_rsa(data)` | RSA fields as `dict[str, int]`; understands JSON and Base64 JSON |
+| `extract_key` | `extract_key(data)` | `RSAPublicKey`/`RSAPrivateKey`, or `None`; PEM and DER |
+| `extract` | `extract(data)` | `{"kind": str, "value": object, "details": dict}` |
+| `extract_file` | `extract_file(path)` | `extract(path.read_bytes())` with `details["path"]` |
+
+### `fermentanyl.flags`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `find_flags` | `find_flags(data, *, patterns=None, prefixes=None, include_defaults=True, ignore_case=True)` | distinct matches in first-seen order |
+| `first_flag` | same keyword arguments | first match `str` or `None` |
+| `has_flag` | same keyword arguments | `bool` |
+
+### `fermentanyl.cli`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `run_attacks` | `run_attacks(params, *, budget=None, workers=1, max_cost=None, include_oracles=False)` | `AttackResult`; verifies values and records skipped dependencies |
+| `main` | `main(argv=None)` | exit status: `0` recovered, `1` nothing found, `2` usage/runtime error |
+| `build_parser` | `build_parser()` | the `ferm` `argparse.ArgumentParser` |
 
 ### `fermentanyl.results`
 

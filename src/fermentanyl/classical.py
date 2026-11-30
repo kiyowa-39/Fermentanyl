@@ -711,17 +711,18 @@ def substitution_break(
         >>> sample = (
         ...     "the quick brown fox jumps over the lazy dog and then runs into the "
         ...     "old house where the people are waiting with all their things before "
-        ...     "the night comes down over the quiet town"
+        ...     "the night comes down over the quiet town and the first light of the "
+        ...     "new day appears in the sky above the trees and the water"
         ... )
         >>> key = "qwertyuiopasdfghjklzxcvbnm"
         >>> ct = substitution_encrypt(sample, key)
         >>> _, plain, _ = substitution_break(ct)
-        >>> sum(a == b for a, b in zip(plain, sample)) / len(sample) > 0.9
+        >>> plain == sample
         True
 
-    Simulated annealing is chaotic: a last-bit difference in a score can send a
-    run down a different path, so the doctest asserts near-total recovery rather
-    than character-for-character equality across Python versions.
+    Simulated annealing is chaotic, so a short ciphertext can converge to a
+    different local maximum.  The longer sample above gives the annealer enough
+    signal to recover the plaintext exactly.
     """
     lowered = ciphertext.lower()
     cipher_letters = [ch for ch in lowered if "a" <= ch <= "z"]

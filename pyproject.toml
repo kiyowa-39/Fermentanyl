@@ -57,6 +57,9 @@ dev = [
     "twine>=5",
 ]
 
+[project.scripts]
+ferm = "fermentanyl.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/kiyowa-39/fermentanyl"
 Documentation = "https://github.com/kiyowa-39/fermentanyl/blob/main/docs/index.md"
