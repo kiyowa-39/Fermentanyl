@@ -9,9 +9,13 @@ etc.) still belongs in the corresponding module.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
-from .classical import auto_decode, caesar_bruteforce
+from .classical import caesar_bruteforce
+from .decoders import auto_decode, decode_candidates, text_score
+from .extract import extract
+from .flags import first_flag
 from .hashes import identify_hash
 from .utils import (
     english_score,
@@ -21,7 +25,20 @@ from .utils import (
     to_bytes,
 )
 
-__all__ = ["auto_solve", "solve"]
+__all__ = ["auto_solve", "classify", "solve"]
+
+_ECC_HINTS = re.compile(
+    r"\b(ecdsa|ecdh|elliptic|secp256k1|secp256r1|curve25519|ed25519|"
+    r"curve|scalar|generator)\b",
+    re.IGNORECASE,
+)
+_SYMMETRIC_HINTS = re.compile(
+    r"\b(aes|gcm|cbc|ctr|ecb|chacha|poly1305|keystream|padding oracle)\b",
+    re.IGNORECASE,
+)
+_PRNG_HINTS = re.compile(
+    r"\b(lcg|mt19937|mersenne|rand|random|seed|state)\b", re.IGNORECASE
+)
 
 
 def _json_rsa(text: str) -> dict[str, Any] | None:
@@ -48,6 +65,94 @@ def _json_rsa(text: str) -> dict[str, Any] | None:
     return parsed
 
 
+def classify(
+    data: str | bytes | bytearray | memoryview,
+) -> dict[str, Any]:
+    """Rank likely challenge types without attempting a full solve.
+
+    The classifier is heuristic.  It returns a ``kind`` for the strongest guess,
+    that guess's ``score``, and every candidate under ``candidates`` so callers
+    can see close alternatives.  Recognised kinds are ``flag``, ``rsa``,
+    ``encoding``, ``hash``, ``ecc``, ``symmetric``, ``prng``, ``classical``,
+    ``text`` and ``raw``.
+
+    Example:
+        >>> classify("ZmxhZ3t4fQ==")["kind"]
+        'encoding'
+        >>> classify("n = 3233\\ne = 17")["kind"]
+        'rsa'
+        >>> classify("5d41402abc4b2a76b9719d911017c592")["kind"]
+        'hash'
+    """
+    raw = to_bytes(data)
+    text: str | None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+
+    found: dict[str, tuple[float, str]] = {}
+
+    def add(kind: str, score: float, reason: str) -> None:
+        previous = found.get(kind)
+        if previous is None or score > previous[0]:
+            found[kind] = (score, reason)
+
+    if first_flag(raw) is not None:
+        add("flag", 100.0, "contains a flag-shaped token")
+
+    parsed = extract(raw)
+    if parsed["kind"] in {"rsa_private_key", "rsa_public_key"}:
+        add("rsa", 90.0, f"parsed as {parsed['kind']}")
+    elif parsed["kind"] in {"values", "json"}:
+        fields = set(parsed["value"]) if isinstance(parsed["value"], dict) else set()
+        if fields & {"n", "e", "d", "p", "q", "phi"}:
+            add("rsa", 85.0, "labelled RSA integers")
+
+    if text is not None:
+        decoded = decode_candidates(raw)
+        if decoded:
+            best = decoded[0]
+            add(
+                "encoding",
+                min(85.0, 45.0 + max(0.0, best.score)),
+                f"best decoder: {best.kind}",
+            )
+        if identify_hash(text):
+            add("hash", 80.0, "digest-shaped hex string")
+        if _ECC_HINTS.search(text):
+            add("ecc", 65.0, "elliptic-curve keywords")
+        if _SYMMETRIC_HINTS.search(text):
+            add("symmetric", 60.0, "block/stream-cipher keywords")
+        if _PRNG_HINTS.search(text):
+            add("prng", 55.0, "generator or seed keywords")
+
+        letters = sum(1 for char in text if char.isalpha())
+        if letters >= 12:
+            shift, _plaintext, score = caesar_bruteforce(text, top=1)[0]
+            if shift != 0 and score > english_score(text) + 1.0:
+                add("classical", 70.0, f"Caesar shift {shift} improves the text")
+            else:
+                add("classical", 25.0, "enough letters for a classical cipher")
+
+        if looks_like_text(raw):
+            add("text", 30.0, "mostly printable text")
+
+    if not found:
+        add("raw", 5.0, "no text or recognised structure")
+
+    ordered = [
+        {"kind": kind, "score": score, "reason": reason}
+        for kind, (score, reason) in found.items()
+    ]
+    ordered.sort(key=lambda item: (-item["score"], item["kind"]))
+    return {
+        "kind": ordered[0]["kind"],
+        "score": ordered[0]["score"],
+        "candidates": ordered,
+    }
+
+
 def solve(
     data: str | bytes | bytearray | memoryview,
     *,
@@ -58,18 +163,18 @@ def solve(
 
     Detection order is:
 
-    1. RSA PEM private/public keys.
-    2. JSON objects containing RSA-style fields (``n``, ``e``, ``c``, ...).
-    3. Nested URL / hex / Base32 / Base64 encodings.
-    4. Recognisable hash digests.
-    5. Caesar shifts that clearly improve the English score.
-    6. Single-byte XOR with a readable result.
-    7. Plain text or raw bytes.
+    1. An already-visible flag.
+    2. RSA PEM private/public keys.
+    3. JSON objects containing RSA-style fields (``n``, ``e``, ``c``, ...).
+    4. Nested URL/HTML, binary, octal, Morse, ROT47, hex, Base32/58/62/85/91,
+       Base64, uuencode, gzip, bzip2 and zlib layers.
+    5. Recognisable hash digests.
+    6. Caesar shifts and single-byte XOR, ranked by English/quadgram score.
 
     The return value is a dictionary with ``kind``, ``value`` and ``details``
-    keys.  ``kind`` is one of ``"rsa_private_key"``, ``"rsa_public_key"``,
-    ``"rsa_parameters"``, ``"encoding"``, ``"hash"``, ``"caesar"``, ``"xor"``,
-    ``"text"`` or ``"raw"``.
+    keys.  ``kind`` is one of ``"flag"``, ``"rsa_private_key"``,
+    ``"rsa_public_key"``, ``"rsa_parameters"``, ``"encoding"``, ``"hash"``,
+    ``"caesar"``, ``"xor"``, ``"text"`` or ``"raw"``.
 
     Args:
         data: Challenge data as text or bytes.
@@ -81,12 +186,18 @@ def solve(
         b'flag{fermentanyl}'
         >>> solve("5d41402abc4b2a76b9719d911017c592")["details"]["candidates"][0]
         'MD5'
+        >>> solve("flag{plain}")["kind"]
+        'flag'
     """
     raw = to_bytes(data)
     try:
         text: str | None = raw.decode("utf-8")
     except UnicodeDecodeError:
         text = None
+
+    visible = first_flag(raw)
+    if visible is not None:
+        return {"kind": "flag", "value": visible, "details": {"source": "input"}}
 
     if text is not None and "-----BEGIN" in text and "KEY-----" in text:
         from .rsa import load_private_key, load_public_key
@@ -117,7 +228,11 @@ def solve(
 
     decoded, steps = auto_decode(raw, max_depth=max_depth)
     if steps:
-        return {"kind": "encoding", "value": decoded, "details": {"steps": steps}}
+        details: dict[str, Any] = {"steps": steps}
+        flag = first_flag(decoded)
+        if flag is not None:
+            details["flag"] = flag
+        return {"kind": "encoding", "value": decoded, "details": details}
 
     if text is not None:
         candidates = identify_hash(text)
@@ -134,12 +249,16 @@ def solve(
         if letters >= 12:
             shift, plaintext, score = caesar_bruteforce(text, top=1)[0]
             if shift != 0 and score > english_score(text) + 1.0:
+                flag = first_flag(plaintext)
+                details = {
+                    "shift": shift,
+                    "score": score,
+                    "quality": text_score(plaintext),
+                }
+                if flag is not None:
+                    details["flag"] = flag
                 candidates.append(
-                    {
-                        "kind": "caesar",
-                        "value": plaintext,
-                        "details": {"shift": shift, "score": score},
-                    }
+                    {"kind": "caesar", "value": plaintext, "details": details}
                 )
 
     if try_classical and raw:
@@ -150,16 +269,18 @@ def solve(
             and printable_ratio(plaintext) >= 0.95
             and score > english_score(raw) + 2.0
         ):
-            candidates.append(
-                {
-                    "kind": "xor",
-                    "value": plaintext,
-                    "details": {"key": best_key, "score": score},
-                }
-            )
+            flag = first_flag(plaintext)
+            details = {
+                "key": best_key,
+                "score": score,
+                "quality": text_score(plaintext),
+            }
+            if flag is not None:
+                details["flag"] = flag
+            candidates.append({"kind": "xor", "value": plaintext, "details": details})
 
     if candidates:
-        return max(candidates, key=lambda item: item["details"]["score"])
+        return max(candidates, key=lambda item: item["details"]["quality"])
 
     if text is not None and looks_like_text(raw):
         return {"kind": "text", "value": text, "details": {}}

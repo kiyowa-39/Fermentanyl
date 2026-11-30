@@ -29,6 +29,14 @@ All notable changes to this project are documented here. The format is based on
 - `fermentanyl.cli`: the `ferm` console script with `ferm solve` and
   `ferm rsa`, `--json`/`--verbose`/`--explain`, verified cheapest-first attack
   sweeps, per-attack and global budgets, and process-parallel execution.
+- `fermentanyl.decoders`: Base58/62/85/91, binary, octal, Morse, ROT47, HTML,
+  gzip/bzip2/zlib and uuencode decoders, plus `decode_candidates`,
+  `auto_decode`, `quadgram_score`, `shannon_entropy` and `text_score` ranking.
+- `fermentanyl.solve`: `classify` ranks RSA, encoding, hash, ECC, symmetric,
+  PRNG, classical, text and raw inputs; `solve` now peels the new decoder
+  layers, stops on flags and reports the recovered flag in `details`.
+- `fermentanyl.classical.auto_decode` now delegates to the extended decoder
+  chain while keeping its original signature and return value.
 
 ## [0.1.0] - 2026-11-28
 
