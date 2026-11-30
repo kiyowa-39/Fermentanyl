@@ -122,6 +122,29 @@ the SHA-256 hash of each uploaded file.
 | Workflow did not start | A tag was pushed without a release. Publish a GitHub release or run the workflow manually. |
 | `test_version_matches_installed_metadata` fails after a release | The editable install metadata still has the old version. Run `python -m pip install -e ".[dev]"`. |
 | Tests pass locally but not on 3.10 | The package supports 3.10; check for syntax or typing added after that. |
+| `Unrecognized options in pyproject.toml: tool.scikit-build...` | The build environment shipped an old scikit-build-core. `build-system.requires` pins `>=1.0`; clear the cache or upgrade pip. |
+| `test_build_backend_reads_the_version_from_the_package` fails | `pyproject.toml`'s version provider and `src/fermentanyl/__init__.py` drifted. Fix the `input`/`regex` pair or the `__version__` line. |
+
+## Packaging
+
+The build backend is [scikit-build-core](https://scikit-build-core.readthedocs.io/)
+(`build-backend = "scikit_build_core.build"`). Two settings in `pyproject.toml`
+matter:
+
+- `[[tool.dynamic-metadata]]` reads `__version__` from
+  `src/fermentanyl/__init__.py` with the `scikit_build_core.metadata.regex`
+  provider, so the copied package and the distribution metadata cannot
+  disagree. `scripts/release.py` rewrites that same line; there is no second
+  place to bump.
+- `[tool.scikit-build] wheel.cmake = false` keeps the wheel pure Python
+  (`py3-none-any`) and lets `pip install` from an sdist work without a C/C++
+  toolchain. When the optional native extension (`src/fermentanyl/native/`)
+  lands, its CMake target flips this to `true`; installs without a compiler
+  still get the pure-Python fallback, and `tests/test_package.py` fails if the
+  flag and the native sources drift apart.
+
+`python -m build` produces the sdist and the pure wheel; the sdist keeps the
+tests, docs and scripts and excludes caches and local-only files.
 
 ## Versioning
 
