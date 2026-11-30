@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `scripts/release.py`: one-command release helper that runs the gate, bumps
+  `__version__`, updates `CHANGELOG.md`, tags the commit, pushes and creates
+  the GitHub release; `docs/releasing.md` documents PyPI trusted publishing,
+  the manual fallback and troubleshooting.
 - `fermentanyl.results`: `Attempt` and `AttackResult` records with confidence,
   elapsed time and failure reasons, plus a `Budget` that combines a global
   deadline with a per-attack timeout.
@@ -37,6 +41,12 @@ All notable changes to this project are documented here. The format is based on
   layers, stops on flags and reports the recovered flag in `details`.
 - `fermentanyl.classical.auto_decode` now delegates to the extended decoder
   chain while keeping its original signature and return value.
+
+### Changed
+
+- The `Publish` workflow verifies that the release tag matches the built
+  version, can be run manually with a tag, publishes PEP 740 attestations,
+  and refuses to cancel an upload already in progress.
 
 ## [0.1.0] - 2026-11-28
 

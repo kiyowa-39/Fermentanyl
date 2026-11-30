@@ -59,21 +59,14 @@ Add or update the relevant page under `docs/` and the function table in
 
 ## Releasing
 
-Releases are published from GitHub Actions using PyPI trusted publishing.
+Releases are cut from `main` with one command:
 
-1. Update `CHANGELOG.md`.
-2. Bump `__version__` in `src/fermentanyl/__init__.py` (the version is read from
-   that file by hatchling).
-3. Run the full check suite and build locally:
+```bash
+python scripts/release.py --bump patch
+```
 
-   ```bash
-   python -m build
-   twine check dist/*
-   ```
-
-4. Tag the release (`git tag vX.Y.Z && git push --tags`) and publish a GitHub
-   release. The `Publish` workflow builds the sdist and wheel, runs
-   `twine check`, and uploads to PyPI.
-
-PyPI must have a trusted publisher configured for the repository, the `pypi`
-environment, and the `release.yml` workflow before the first automated release.
+The script runs the CI gate, builds and checks the artifacts, bumps
+`__version__`, moves the changelog entries under a dated heading, tags the
+commit, pushes, and creates the GitHub release that uploads to PyPI through
+trusted publishing. See [`docs/releasing.md`](docs/releasing.md) for the
+one-time PyPI setup, the manual fallback, and troubleshooting.
