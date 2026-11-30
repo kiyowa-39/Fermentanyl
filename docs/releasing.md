@@ -48,12 +48,15 @@ The script:
 
 1. Refuses to run outside `main`, with tracked changes, behind `origin/main`, or
    when the tag already exists.
-2. Runs the CI gate, builds the sdist and wheel, and runs `twine check`.
+2. Runs the CI gate on the current tree.
 3. Moves the `## [Unreleased]` entries under `## [X.Y.Z] - DATE`, adds a fresh
-   empty `Unreleased` section, and updates the compare links.
-4. Writes `__version__`, commits `chore(release): vX.Y.Z`, creates an annotated
-   tag, and pushes both.
-5. Runs `gh release create vX.Y.Z --verify-tag --generate-notes`, which triggers
+   empty `Unreleased` section, updates the compare links, and writes
+   `__version__`.
+4. Builds the sdist and wheel from the bumped tree and runs `twine check`. If
+   this fails, the version and changelog edits are left in place for inspection
+   (the script prints the restore command).
+5. Commits `chore(release): vX.Y.Z`, creates an annotated tag, and pushes both.
+6. Runs `gh release create vX.Y.Z --verify-tag --generate-notes`, which triggers
    the `Publish` workflow.
 
 Useful flags:
@@ -117,6 +120,7 @@ the SHA-256 hash of each uploaded file.
 | `400 File already exists` | That version is already on PyPI. Bump the version; uploads are immutable. |
 | `tag vX.Y.Z does not match built version` | The tag and `__version__` disagree. Re-tag the commit that contains the bump. |
 | Workflow did not start | A tag was pushed without a release. Publish a GitHub release or run the workflow manually. |
+| `test_version_matches_installed_metadata` fails after a release | The editable install metadata still has the old version. Run `python -m pip install -e ".[dev]"`. |
 | Tests pass locally but not on 3.10 | The package supports 3.10; check for syntax or typing added after that. |
 
 ## Versioning

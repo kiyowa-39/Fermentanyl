@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- `scripts/release.py` now runs the gate first, then bumps the version, then
+  builds and checks the bumped artifacts; stale `dist/` files are removed
+  before building.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
