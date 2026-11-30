@@ -5,12 +5,11 @@ from __future__ import annotations
 import base64
 import math
 import random
-import re
 import string
 from collections import Counter
 from urllib.parse import quote, unquote
 
-from .utils import english_score, from_hex, looks_like_text, to_bytes
+from .utils import english_score, from_hex, to_bytes
 
 __all__ = [
     "affine_bruteforce",
@@ -1136,73 +1135,12 @@ def url_decode(data: str | bytes) -> str:
     return unquote(text)
 
 
-_HEX_RE = re.compile(r"^(?:0x)?[0-9a-fA-F]+$")
-_B32_RE = re.compile(r"^[A-Za-z2-7]+=*$")
-_B64_RE = re.compile(r"^[A-Za-z0-9+/_-]+=*$")
-_URL_RE = re.compile(r"%[0-9a-fA-F]{2}")
-
-
-def _try_decode_layer(text: str) -> tuple[str, bytes] | None:
-    stripped = text.strip()
-    if not stripped:
-        return None
-
-    if _URL_RE.search(stripped):
-        decoded_str = unquote(stripped)
-        if decoded_str != stripped:
-            return "url", decoded_str.encode("utf-8")
-
-    compact = "".join(stripped.split())
-
-    # Check hex before base32/base64 because valid even-length hex also matches
-    # the base64 alphabet.
-    hex_body = compact[2:] if compact.lower().startswith("0x") else compact
-    if len(hex_body) >= 4 and len(hex_body) % 2 == 0 and _HEX_RE.match(compact):
-        try:
-            decoded = bytes.fromhex(hex_body)
-            if decoded and (looks_like_text(decoded, 0.85) or _looks_encoded(decoded)):
-                return "hex", decoded
-        except ValueError:
-            pass
-
-    # Base32 uses only A-Z, 2-7 and '=' padding.
-    if len(compact) >= 8 and _B32_RE.match(compact):
-        try:
-            decoded = b32_decode(compact)
-            if decoded and (looks_like_text(decoded, 0.85) or _looks_encoded(decoded)):
-                return "base32", decoded
-        except (ValueError, UnicodeDecodeError):
-            pass
-
-    if len(compact) >= 4 and len(compact) % 4 in (0, 2, 3) and _B64_RE.match(compact):
-        try:
-            decoded = b64_decode(compact)
-            if decoded and (looks_like_text(decoded, 0.90) or _looks_encoded(decoded)):
-                return "base64", decoded
-        except (ValueError, UnicodeDecodeError):
-            pass
-
-    return None
-
-
-def _looks_encoded(raw: bytes) -> bool:
-    try:
-        text = raw.decode("ascii").strip()
-    except UnicodeDecodeError:
-        return False
-    compact = "".join(text.split())
-    if len(compact) < 4:
-        return False
-    return bool(
-        _URL_RE.search(text)
-        or (len(compact) % 2 == 0 and _HEX_RE.match(compact))
-        or (len(compact) >= 8 and _B32_RE.match(compact))
-        or _B64_RE.match(compact)
-    )
-
-
 def auto_decode(data: str | bytes, *, max_depth: int = 10) -> tuple[bytes, list[str]]:
-    """Repeatedly peel off common encoding layers (URL, hex, Base32, Base64).
+    """Repeatedly peel off common encoding and compression layers.
+
+    URL/HTML, binary, octal, Morse, ROT47, hex, Base32/58/62/85/91, Base64,
+    uuencode, gzip, bzip2 and zlib are all attempted, and the most English-like
+    plausible result wins each layer.  Decoding stops early when a flag appears.
 
     Returns:
         ``(decoded_bytes, steps)`` where ``steps`` lists the encoding names in
@@ -1213,19 +1151,6 @@ def auto_decode(data: str | bytes, *, max_depth: int = 10) -> tuple[bytes, list[
         >>> auto_decode(encoded)
         (b'flag{onion}', ['base64', 'hex'])
     """
-    current = to_bytes(data)
-    steps: list[str] = []
-    for _ in range(max_depth):
-        try:
-            text = current.decode("utf-8")
-        except UnicodeDecodeError:
-            break
-        result = _try_decode_layer(text)
-        if result is None:
-            break
-        kind, decoded = result
-        if decoded == current:
-            break
-        steps.append(kind)
-        current = decoded
-    return current, steps
+    from .decoders import auto_decode as _auto_decode
+
+    return _auto_decode(data, max_depth=max_depth)

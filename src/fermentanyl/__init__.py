@@ -9,6 +9,7 @@ from . import (
     backends,
     classical,
     cli,
+    decoders,
     dh,
     ecc,
     extract,
@@ -28,7 +29,7 @@ from .errors import (
     MissingDependencyError,
     OracleError,
 )
-from .solve import auto_solve, solve
+from .solve import auto_solve, classify, solve
 
 __all__ = [
     "AttackNotApplicable",
@@ -41,7 +42,9 @@ __all__ = [
     "auto_solve",
     "backends",
     "classical",
+    "classify",
     "cli",
+    "decoders",
     "dh",
     "ecc",
     "extract",

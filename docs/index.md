@@ -12,6 +12,7 @@ full function table and installation instructions.
 | [`dh`](dh.md) | Diffie-Hellman, ElGamal and small-subgroup attacks |
 | [`ecc`](ecc.md) | Curve arithmetic, ECDSA and ECC oracle attacks |
 | [`classical`](classical.md) | Caesar, Vigenere, substitution, affine, Playfair, encodings |
+| [`decoders`](decoders.md) | Base58/62/85/91, binary, octal, Morse, ROT47, compression, uuencode, ranking |
 | [`hashes`](hashes.md) | Hash identification, length extension, CRC forging, cracking |
 | [`prng`](prng.md) | LCG parameter recovery and MT19937 state cloning |
 | [`solve`](solve.md) | Heuristic challenge-data triage |

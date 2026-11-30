@@ -6,7 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A CTF-oriented crypto toolkit: RSA attacks, block-cipher oracles, elliptic-curve
-arithmetic, classical ciphers, hash length extension, PRNG recovery, and a small
+arithmetic, classical ciphers, hash length extension, PRNG recovery, encoding
+chains (Base58/62/85/91, compression, Morse and more), and a small
 auto-detection helper. May include grapes.
 
 The API is callback-friendly, so a socket wrapper fits directly into the oracle
@@ -141,7 +142,7 @@ assert dh.elgamal_decrypt(c1, c2, x, p) == 7
 `solve()` is a convenience for triage, not a replacement for choosing an attack:
 
 ```python
-from fermentanyl import solve
+from fermentanyl import classify, solve
 
 solve("ZmxhZ3tmZXJtZW50YW55bH0=")
 # {'kind': 'encoding', 'value': b'flag{fermentanyl}', 'details': {'steps': ['base64']}}
@@ -149,12 +150,16 @@ solve("ZmxhZ3tmZXJtZW50YW55bH0=")
 solve("5d41402abc4b2a76b9719d911017c592")
 # {'kind': 'hash', 'value': '5d41402abc4b2a76b9719d911017c592',
 #  'details': {'candidates': ['MD5', 'NTLM', 'MD4']}}
+
+classify("n = 3233\ne = 17")["kind"]   # "rsa"
 ```
 
-`kind` is one of `rsa_private_key`, `rsa_public_key`, `rsa_parameters`,
-`encoding`, `hash`, `caesar`, `xor`, `text`, or `raw`. The function returns a
-dictionary with `kind`, `value`, and `details`; it does not raise when it cannot
-identify the input.
+`kind` is one of `flag`, `rsa_private_key`, `rsa_public_key`,
+`rsa_parameters`, `encoding`, `hash`, `caesar`, `xor`, `text`, or `raw`. The
+function returns a dictionary with `kind`, `value`, and `details`; it does not
+raise when it cannot identify the input. `classify` ranks the likely domain
+(`rsa`, `encoding`, `hash`, `ecc`, `symmetric`, `prng`, `classical`, ...) without
+solving it.
 
 ## Command line
 
@@ -458,6 +463,28 @@ full docstring with types, arguments, return value, and an example.
 | `url_encode`, `url_decode` | `url_encode(data, *, safe="")` | `str` |
 | `auto_decode` | `auto_decode(data, *, max_depth=10)` | `(decoded:bytes, steps:list[str])` |
 
+### `fermentanyl.decoders`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `base58_encode`, `base58_decode` | `base58_encode(data)` | Base58 `str` / `bytes` |
+| `base62_encode`, `base62_decode` | `base62_encode(data, *, alphabet=B62_ALPHABET)` | Base62 `str` / `bytes` |
+| `base85_encode`, `base85_decode` | `base85_encode(data)` | RFC 1924 Base85 `str` / `bytes` |
+| `base91_encode`, `base91_decode` | `base91_encode(data)` | basE91 `str` / `bytes` |
+| `binary_encode`, `binary_decode` | `binary_encode(data)` | space-separated bits / `bytes` |
+| `octal_encode`, `octal_decode` | `octal_encode(data)` | octal groups / `bytes` |
+| `morse_encode`, `morse_decode` | `morse_encode(text)` | Morse `str` / `str` |
+| `rot47` | `rot47(data)` | `str`; self-inverse |
+| `html_decode` | `html_decode(data)` | `str` |
+| `decompress` | `decompress(data)` | `bytes`; gzip/bzip2/zlib by magic |
+| `zlib_decompress`, `gzip_decompress`, `bz2_decompress` | `zlib_decompress(data)` | `bytes` |
+| `uu_decode` | `uu_decode(data)` | `bytes` |
+| `decode_candidates` | `decode_candidates(data)` | `list[Decoded]`, best first |
+| `auto_decode` | `auto_decode(data, *, max_depth=10)` | `(decoded:bytes, steps:list[str])` |
+| `quadgram_score` | `quadgram_score(data)` | `float` (higher is more English-like) |
+| `shannon_entropy` | `shannon_entropy(data)` | bits per byte |
+| `text_score` | `text_score(data)` | `float`; combines the above and flag hits |
+
 ### `fermentanyl.hashes`
 
 | Function | Signature | Returns |
@@ -489,6 +516,7 @@ full docstring with types, arguments, return value, and an example.
 | Function | Signature | Returns |
 | --- | --- | --- |
 | `solve`, `auto_solve` | `solve(data, *, max_depth=10, try_classical=True)` | `{"kind": str, "value": object, "details": dict}` |
+| `classify` | `classify(data)` | `{"kind": str, "score": float, "candidates": list[dict]}` |
 
 ### `fermentanyl.extract`
 
