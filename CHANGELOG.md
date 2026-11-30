@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - `scripts/release.py`: one-command release helper that runs the gate, bumps
@@ -83,5 +85,6 @@ All notable changes to this project are documented here. The format is based on
 - Per-module documentation under `docs/`, including a full README function
   reference with signatures, return values, aliases, and failure behavior.
 
-[Unreleased]: https://github.com/kiyowa-39/fermentanyl/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kiyowa-39/fermentanyl/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kiyowa-39/fermentanyl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kiyowa-39/fermentanyl/releases/tag/v0.1.0
