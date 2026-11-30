@@ -31,15 +31,16 @@ from .errors import (
 from .extract import extract, extract_rsa
 from .registry import COSTS, Attack, find, get
 from .results import STRONG, VERIFIED, AttackResult, Attempt, Budget
-from .solve import solve
+from .solve import classify, solve
 
 __all__ = ["build_parser", "main", "run_attacks"]
 
 _DETECTION_ORDER = (
+    "visible flag",
     "rsa PEM/DER key",
     "JSON or Base64-wrapped JSON",
     "labelled n/e/c values",
-    "encoding chain",
+    "encoding/compression chain",
     "hash digest",
     "classical cipher",
     "text or raw bytes",
@@ -399,10 +400,17 @@ def _cmd_solve(args: argparse.Namespace) -> int:
     if args.json:
         payload = _jsonable(result)
         if args.explain:
+            payload["classification"] = classify(data)
             payload["detection_order"] = list(_DETECTION_ORDER)
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         if args.explain:
+            classification = classify(data)
+            print(
+                "classification: "
+                f"{classification['kind']} "
+                f"({classification['score']:.1f})"
+            )
             print("detection order: " + " -> ".join(_DETECTION_ORDER))
         print(f"kind: {result['kind']}")
         print(f"value: {_format_value(result['value'])}")

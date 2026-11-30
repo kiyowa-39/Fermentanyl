@@ -30,6 +30,7 @@ def test_top_level_exports_resolve():
         "backends",
         "classical",
         "cli",
+        "decoders",
         "dh",
         "ecc",
         "errors",

@@ -20,6 +20,7 @@ def test_solve_json_and_explain(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["kind"] == "hash"
     assert payload["details"]["candidates"][0] == "MD5"
+    assert payload["classification"]["kind"] == "hash"
     assert payload["detection_order"]
 
 

@@ -56,9 +56,11 @@ url_decode(url_encode("a b+c=d"))
 decoded, steps = auto_decode(layered_text)
 ```
 
-`auto_decode` peels URL, hex, Base32, and Base64 layers repeatedly and returns
-`(decoded_bytes, steps)` with steps listed outermost first. It avoids decoding
-plain English into random bytes.
+`auto_decode` peels URL/HTML, binary, octal, Morse, ROT47, hex, Base32,
+Base58, Base62, Base85, Base91, Base64, uuencode and compressed layers
+repeatedly and returns `(decoded_bytes, steps)` with steps listed outermost
+first. It avoids decoding plain English into random bytes and stops early when a
+flag appears. See [`decoders`](decoders.md) for the individual functions.
 
 ## Affine and Atbash
 
