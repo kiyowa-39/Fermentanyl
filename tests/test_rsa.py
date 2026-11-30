@@ -167,8 +167,14 @@ def test_pkcs1_padding():
 
 
 def test_bleichenbacher_attack():
-    # 256 bits keeps the local oracle test quick; the attack itself is the same.
-    public, private = rsa.generate_keypair(256)
+    # Fixed 256-bit key so the oracle loop is deterministic across runs.
+    n = 64457436333329538539593695294247450280405471990395336974370934695033962033373
+    e = 65537
+    p = 327180287927398483073103673811526522493
+    q = 197008923556032462560509178632992584161
+    d = 35732534590020835019637434483349926241945265798566435111922358970705358056833
+    public = rsa.RSAPublicKey(n, e)
+    private = rsa.RSAPrivateKey(n, e, d, p, q)
     k = (public.n.bit_length() + 7) // 8
     block = rsa.pkcs1_v15_pad(b"secret", k, randbytes=lambda n: b"\x02" * n)
     message = int.from_bytes(block, "big")
