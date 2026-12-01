@@ -21,6 +21,7 @@ load("gmpy2")        # module, or MissingDependencyError
 | `gmpy2` | `pip install "fermentanyl[fast]"` | faster big-int roots and modpow |
 | `fpylll` | `pip install "fermentanyl[lattice]"` | lattice reduction |
 | `flint` | `pip install python-flint` | ECM-style factoring |
+| `z3` | `pip install "fermentanyl[symbolic]"` | glibc/xorshift/MT state recovery |
 | `sage` | SageMath on `PATH` | curve and lattice helpers in a subprocess |
 
 ## Timeouts use processes

@@ -115,6 +115,12 @@ BACKENDS: tuple[Backend, ...] = (
         install="pip install python-flint",
     ),
     Backend(
+        name="z3",
+        module="z3",
+        purpose="Symbolic recovery of partial PRNG state.",
+        install='pip install "fermentanyl[symbolic]"',
+    ),
+    Backend(
         name="sage",
         module=None,
         purpose="Curve and lattice helpers delegated to a SageMath subprocess.",

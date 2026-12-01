@@ -43,14 +43,17 @@ def test_build_backend_reads_the_version_from_the_package():
     assert match.group("value") == fermentanyl.__version__
 
 
-def test_wheel_is_pure_python_until_the_native_extension_exists():
-    """Keep the pure-Python wheel contract until CMake sources are added."""
+def test_wheel_stays_pure_python_by_default():
+    """The native extension is opt-in, so the default wheel is pure Python.
+
+    ``scripts/build_native.py`` flips ``SKBUILD_WHEEL_CMAKE=true`` for the
+    accelerated wheel; the normal ``python -m build`` path must not require a
+    C++ toolchain.
+    """
     text = PYPROJECT.read_text(encoding="utf-8")
-    native_sources = PYPROJECT.parent / "src" / "fermentanyl" / "native"
-    if native_sources.is_dir():
-        assert "wheel.cmake = false" not in text
-    else:
-        assert "wheel.cmake = false" in text
+    assert "wheel.cmake = false" in text
+    assert 'cmake.source-dir = "src/fermentanyl/native"' in text
+    assert (PYPROJECT.parent / "src" / "fermentanyl" / "native").is_dir()
 
 
 def test_top_level_exports_resolve():
@@ -63,6 +66,7 @@ def test_top_level_exports_resolve():
     [
         "aes",
         "backends",
+        "bruteforce",
         "classical",
         "cli",
         "decoders",
