@@ -23,6 +23,18 @@ get("fermat_factor").func(1009 * 1013)   # (1009, 1013)
 | `small_e_root` | rsa | `c`, `e`, `n` | cheap | `m**e < n` |
 | `common_modulus_attack` | rsa | `c1`, `e1`, `c2`, `e2`, `n` | cheap | `gcd(e1, e2) == 1` |
 | `hastad_broadcast` | rsa | `c`, `e`, `n` | moderate | at least `e` ciphertexts, coprime moduli |
+| `lcg_recover` | prng | `outputs` | cheap | consecutive LCG outputs |
+| `mt19937_clone` | prng | `outputs` | cheap | 624 consecutive 32-bit outputs (1248 mid-cycle) |
+| `mt19937_clone_partial` | prng | `outputs` | moderate | 1248 truncated outputs, one bit width |
+| `mt19937_clone_z3` | prng | `outputs` | expensive | z3 installed, 1248 sparse outputs |
+| `java_random_recover` | prng | `outputs` | cheap | two consecutive `nextInt()` values |
+| `php_mt_rand_clone` | prng | `outputs` | moderate | 1248 consecutive `mt_rand()` values |
+| `glibc_rand_recover` | prng | `outputs` | expensive | z3 installed, 100 outputs |
+| `xorshift128plus_recover` | prng | `outputs` | expensive | z3 installed, three outputs |
+| `seed_search` | prng | `outputs` | expensive | small seed range |
+| `mask_attack` | bruteforce | `digest`, `mask` | expensive | hashcat mask syntax |
+| `rule_attack` | bruteforce | `digest`, `rules`, `wordlist` | expensive | hashcat rule syntax |
+| `jwt_crack` | bruteforce | `token` | moderate | HS256/384/512 token |
 
 Other modules are registered as their attacks get tests, not before.
 

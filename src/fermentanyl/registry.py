@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from . import rsa
+from . import bruteforce, prng, rsa
 
 __all__ = [
     "COSTS",
@@ -178,6 +178,117 @@ ATTACKS: tuple[Attack, ...] = (
         cost="moderate",
         preconditions=("at least e ciphertexts", "pairwise-coprime moduli"),
     ),
+    Attack(
+        name="lcg_recover",
+        category="prng",
+        func=prng.lcg_recover,
+        summary="Recover LCG parameters from consecutive outputs.",
+        input_types=("outputs",),
+        cost="cheap",
+        preconditions=("consecutive outputs from x[n+1] = a*x[n] + b",),
+    ),
+    Attack(
+        name="mt19937_clone",
+        category="prng",
+        func=prng.mt19937_clone,
+        summary="Clone Python's MT19937 from 32-bit outputs.",
+        input_types=("outputs",),
+        cost="cheap",
+        preconditions=("624 consecutive outputs, or 1248 mid-cycle",),
+    ),
+    Attack(
+        name="mt19937_clone_partial",
+        category="prng",
+        func=prng.mt19937_clone_partial,
+        summary="Clone MT19937 from 31-bit or otherwise truncated outputs.",
+        input_types=("outputs",),
+        cost="moderate",
+        preconditions=("1248 outputs with the same retained bit width",),
+    ),
+    Attack(
+        name="mt19937_clone_z3",
+        category="prng",
+        func=prng.mt19937_clone_z3,
+        summary="Symbolically clone MT19937 from sparse partial outputs.",
+        input_types=("outputs",),
+        cost="expensive",
+        optional_deps=("z3",),
+        preconditions=("z3-solver installed", "at least 1248 partial outputs"),
+    ),
+    Attack(
+        name="java_random_recover",
+        category="prng",
+        func=prng.java_random_recover,
+        summary="Recover a java.util.Random 48-bit state from nextInt outputs.",
+        input_types=("outputs",),
+        cost="cheap",
+        preconditions=("at least two consecutive nextInt() values",),
+    ),
+    Attack(
+        name="php_mt_rand_clone",
+        category="prng",
+        func=prng.php_mt_rand_clone,
+        summary="Clone PHP mt_rand() from 31-bit outputs.",
+        input_types=("outputs",),
+        cost="moderate",
+        preconditions=("1248 consecutive mt_rand() values",),
+    ),
+    Attack(
+        name="glibc_rand_recover",
+        category="prng",
+        func=prng.glibc_rand_recover,
+        summary="Recover glibc rand() state with z3.",
+        input_types=("outputs",),
+        cost="expensive",
+        optional_deps=("z3",),
+        preconditions=("z3-solver installed", "at least 100 outputs"),
+    ),
+    Attack(
+        name="xorshift128plus_recover",
+        category="prng",
+        func=prng.xorshift128plus_recover,
+        summary="Recover an xorshift128+ state with z3.",
+        input_types=("outputs",),
+        cost="expensive",
+        optional_deps=("z3",),
+        preconditions=("z3-solver installed", "at least three outputs"),
+    ),
+    Attack(
+        name="seed_search",
+        category="prng",
+        func=prng.seed_search,
+        summary="Brute-force a toy generator seed.",
+        input_types=("outputs",),
+        cost="expensive",
+        preconditions=("small seed range", "outputs from a supported generator"),
+    ),
+    Attack(
+        name="mask_attack",
+        category="bruteforce",
+        func=bruteforce.mask_attack,
+        summary="Crack a digest with a hashcat-style mask.",
+        input_types=("digest", "mask"),
+        cost="expensive",
+        preconditions=("hashcat mask syntax",),
+    ),
+    Attack(
+        name="rule_attack",
+        category="bruteforce",
+        func=bruteforce.rule_attack,
+        summary="Apply hashcat-style rules to a wordlist.",
+        input_types=("digest", "rules", "wordlist"),
+        cost="expensive",
+        preconditions=("hashcat rule syntax",),
+    ),
+    Attack(
+        name="jwt_crack",
+        category="bruteforce",
+        func=bruteforce.jwt_crack,
+        summary="Crack an HMAC JWT secret from a wordlist or mask.",
+        input_types=("token",),
+        cost="moderate",
+        preconditions=("HS256/HS384/HS512 token",),
+    ),
 )
 
 
@@ -186,7 +297,7 @@ def attacks() -> tuple[Attack, ...]:
 
     Example:
         >>> len(attacks())
-        5
+        17
     """
     return ATTACKS
 
@@ -213,7 +324,7 @@ def categories() -> tuple[str, ...]:
 
     Example:
         >>> categories()
-        ('rsa',)
+        ('bruteforce', 'prng', 'rsa')
     """
     return tuple(sorted({attack.category for attack in ATTACKS}))
 
