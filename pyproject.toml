@@ -51,10 +51,15 @@ dependencies = [
 [project.optional-dependencies]
 # gmpy2 is not required: numtheory falls back to pure Python when it is absent.
 fast = ["gmpy2>=2.1"]
-# Boneh-Durfee needs an LLL implementation. We do not ship a hand-written LLL.
+# Boneh-Durfee, Coppersmith and hidden-number attacks need an LLL implementation.
+# We do not ship a hand-written LLL.
 lattice = ["fpylll>=0.6"]
 # z3-backed state recovery for partial PRNG outputs.
 symbolic = ["z3-solver>=4.12"]
+# ECM factorisation and the Coppersmith fallback helper use python-flint.
+flint = ["python-flint>=0.6"]
+# GCM tag forgery uses GF(2**128) polynomial arithmetic from galois.
+gcm = ["galois>=0.4"]
 dev = [
     "pytest>=8",
     "ruff>=0.6",

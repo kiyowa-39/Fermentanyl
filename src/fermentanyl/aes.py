@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from Crypto.Cipher import AES
 
-from .errors import AttackNotApplicable, OracleError
+from .errors import AttackNotApplicable, MissingDependencyError, OracleError
 from .utils import chunks, to_bytes, xor_bytes
 
 __all__ = [
@@ -15,7 +15,12 @@ __all__ = [
     "cbc_bit_flip_iv",
     "cbc_decrypt",
     "cbc_encrypt",
+    "cbc_mac",
+    "cbc_mac_length_extension",
     "cbc_padding_oracle",
+    "chacha20_poly1305_decrypt",
+    "chacha20_poly1305_encrypt",
+    "chacha20_poly1305_nonce_reuse",
     "ctr_decrypt",
     "ctr_encrypt",
     "ctr_forge",
@@ -29,10 +34,14 @@ __all__ = [
     "ecb_repeated_blocks",
     "gcm_decrypt",
     "gcm_encrypt",
+    "gcm_forge_tag",
     "gcm_nonce_reuse",
+    "gcm_recover_hash_key",
     "is_pkcs7_padded",
+    "many_time_pad_crib_drag",
     "pkcs7_pad",
     "pkcs7_unpad",
+    "poly1305",
     "rc4",
     "rc4_keystream",
 ]
@@ -380,9 +389,9 @@ def gcm_nonce_reuse(
     keystream.  This helper returns ``plaintext1 XOR plaintext2``; when
     ``known_plaintext`` is supplied it returns the other plaintext instead.
 
-    This covers the practical plaintext-recovery part of nonce reuse.  It does
-    not recover the GHASH authentication key ``H`` or forge tags; that requires
-    polynomial root finding over GF(2**128).
+    This covers the practical plaintext-recovery part of nonce reuse.  To
+    recover the GHASH authentication key and forge tags, see
+    :func:`gcm_recover_hash_key` and :func:`gcm_forge_tag`.
 
     Raises:
         ValueError: if the ciphertext lengths differ or the known plaintext has
@@ -729,3 +738,447 @@ def cbc_bit_flip_iv(
         block_size=block_size,
     )
     return combined[:block_size], combined[block_size:]
+
+
+# ---------------------------------------------------------------------------
+# AES-GCM "forbidden attack" (nonce reuse) via Galois field root finding
+# ---------------------------------------------------------------------------
+
+_GCM_REDUCTION = "x^128 + x^7 + x^2 + x + 1"
+_GCM_FIELD_CACHE: dict[str, object] = {}
+
+
+def _gcm_field():
+    """Return ``(galois, GF(2**128))``, importing galois lazily."""
+    try:
+        import galois
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise MissingDependencyError(
+            "GCM tag forgery needs galois; install it with "
+            '`pip install "fermentanyl[gcm]"`'
+        ) from exc
+    if "field" not in _GCM_FIELD_CACHE:
+        _GCM_FIELD_CACHE["field"] = galois.GF(2**128, irreducible_poly=_GCM_REDUCTION)
+    return galois, _GCM_FIELD_CACHE["field"]
+
+
+def _bit_reverse_128(value: int) -> int:
+    result = 0
+    for _ in range(128):
+        result = (result << 1) | (value & 1)
+        value >>= 1
+    return result
+
+
+def _gcm_block_to_field(field, block: bytes):
+    return field(_bit_reverse_128(int.from_bytes(block, "big")))
+
+
+def _gcm_field_to_block(field_value) -> bytes:
+    return _bit_reverse_128(int(field_value)).to_bytes(16, "big")
+
+
+def _gcm_blocks(aad: bytes, ciphertext: bytes) -> list[bytes]:
+    blocks = [aad[i : i + 16].ljust(16, b"\x00") for i in range(0, len(aad), 16)]
+    blocks += [
+        ciphertext[i : i + 16].ljust(16, b"\x00") for i in range(0, len(ciphertext), 16)
+    ]
+    blocks.append(
+        (8 * len(aad)).to_bytes(8, "big") + (8 * len(ciphertext)).to_bytes(8, "big")
+    )
+    return blocks
+
+
+def _gcm_ghash(field, hash_key, aad: bytes, ciphertext: bytes):
+    value = field(0)
+    for block in _gcm_blocks(aad, ciphertext):
+        value = (value + _gcm_block_to_field(field, block)) * hash_key
+    return value
+
+
+def _gcm_polynomial(field, aad: bytes, ciphertext: bytes) -> list:
+    blocks = _gcm_blocks(aad, ciphertext)
+    count = len(blocks)
+    coefficients = [field(0) for _ in range(count + 1)]
+    for index, block in enumerate(blocks):
+        coefficients[count - index] = _gcm_block_to_field(field, block)
+    return coefficients
+
+
+def _gcm_split(galois, field, polynomial) -> list:
+    degree = polynomial.degree
+    if degree <= 0:
+        return []
+    if degree == 1:
+        return [polynomial.coefficients(order="asc")[0]]
+    for _ in range(64):
+        delta = field(int.from_bytes(os.urandom(16), "big"))
+        term = galois.Poly([delta], field=field) % polynomial
+        total = term
+        for _ in range(127):
+            term = term * term % polynomial
+            total = (total + term) % polynomial
+        factor = galois.gcd(polynomial, total)
+        if 0 < factor.degree < degree:
+            quotient, remainder = divmod(polynomial, factor)
+            if int(remainder) != 0:  # pragma: no cover - galois guarantees this
+                continue
+            return _gcm_split(galois, field, factor) + _gcm_split(
+                galois, field, quotient
+            )
+    raise AttackNotApplicable("could not split the GCM polynomial")  # pragma: no cover
+
+
+def _gcm_roots(galois, field, polynomial) -> list:
+    x = galois.Poly([1, 0], field=field)
+    frobenius = x % polynomial
+    for _ in range(128):
+        frobenius = frobenius * frobenius % polynomial
+    divisor = galois.gcd(polynomial, frobenius + x)
+    return _gcm_split(galois, field, divisor)
+
+
+def _normalise_gcm_records(
+    records: Sequence[tuple[bytes, bytes, bytes]],
+) -> list[tuple[bytes, bytes, bytes]]:
+    normalised: list[tuple[bytes, bytes, bytes]] = []
+    for record in records:
+        if len(record) != 3:
+            raise ValueError("each GCM record must be (aad, ciphertext, tag)")
+        aad, ciphertext, tag = (to_bytes(part) for part in record)
+        if len(tag) != 16:
+            raise ValueError("GCM tags must be 16 bytes")
+        normalised.append((aad, ciphertext, tag))
+    if len(normalised) < 2:
+        raise AttackNotApplicable(
+            "the forbidden attack needs at least two messages under one nonce"
+        )
+    return normalised
+
+
+def gcm_recover_hash_key(
+    records: Sequence[tuple[bytes, bytes, bytes]],
+) -> int:
+    """Recover the GHASH key ``H`` from messages encrypted under one GCM nonce.
+
+    Two records ``(aad, ciphertext, tag)`` give
+    ``P1(H) + P2(H) = tag1 + tag2`` because the CTR keystream mask cancels.
+    The roots of that polynomial over ``GF(2**128)`` are the candidates; the
+    function verifies the correct one against both records.
+
+    Args:
+        records: At least two ``(aad, ciphertext, tag)`` triples produced with
+            the same key and nonce.
+
+    Returns:
+        ``H`` as a big-endian integer, i.e. ``int.from_bytes(H, "big")``.
+
+    Raises:
+        MissingDependencyError: if galois is not installed.
+        AttackNotApplicable: if no candidate satisfies both records.
+
+    Note:
+        Requires galois (``pip install "fermentanyl[gcm]"``).  A few seconds are
+        normal for the polynomial root finding; the degree grows with the number
+        of blocks in the messages.
+    """
+    galois, field = _gcm_field()
+    normalised = _normalise_gcm_records(records)
+    first_aad, first_ct, first_tag = normalised[0]
+    second_aad, second_ct, second_tag = normalised[1]
+
+    left = _gcm_polynomial(field, first_aad, first_ct)
+    right = _gcm_polynomial(field, second_aad, second_ct)
+    width = max(len(left), len(right))
+    coefficients = [field(0) for _ in range(width)]
+    for index, value in enumerate(left):
+        coefficients[index] = coefficients[index] + value
+    for index, value in enumerate(right):
+        coefficients[index] = coefficients[index] + value
+    tag_delta = int.from_bytes(first_tag, "big") ^ int.from_bytes(second_tag, "big")
+    coefficients[0] = coefficients[0] + _gcm_block_to_field(
+        field, tag_delta.to_bytes(16, "big")
+    )
+
+    polynomial = galois.Poly(list(reversed(coefficients)), field=field)
+    if polynomial.degree < 1:
+        raise AttackNotApplicable("the two records are identical")
+    for candidate in _gcm_roots(galois, field, polynomial):
+        hash_key = field(candidate)
+        mask_first = _gcm_ghash(field, hash_key, first_aad, first_ct) + (
+            _gcm_block_to_field(field, first_tag)
+        )
+        mask_second = _gcm_ghash(field, hash_key, second_aad, second_ct) + (
+            _gcm_block_to_field(field, second_tag)
+        )
+        if mask_first == mask_second:
+            return int.from_bytes(_gcm_field_to_block(hash_key), "big")
+    raise AttackNotApplicable("no root of the GCM polynomial verified")
+
+
+def gcm_forge_tag(
+    records: Sequence[tuple[bytes, bytes, bytes]],
+    ciphertext: bytes | str,
+    *,
+    aad: bytes | str = b"",
+) -> bytes:
+    """Forge a GCM tag for arbitrary data after nonce reuse.
+
+    Args:
+        records: At least two ``(aad, ciphertext, tag)`` triples sharing a
+            nonce.
+        ciphertext: Ciphertext bytes to authenticate (already encrypted with
+            the reused keystream, or chosen by the attacker).
+        aad: Additional authenticated data for the forged message.
+
+    Returns:
+        The 16-byte tag that verifies under the reused nonce.
+
+    Raises:
+        MissingDependencyError: if galois is not installed.
+
+    Note:
+        Requires galois (``pip install "fermentanyl[gcm]"``).  Ciphertext bytes
+        can be produced with :func:`ctr_nonce_reuse` against a known plaintext.
+    """
+    _, field = _gcm_field()
+    hash_key_int = gcm_recover_hash_key(records)
+    hash_key = _gcm_block_to_field(field, hash_key_int.to_bytes(16, "big"))
+    normalised = _normalise_gcm_records(records)
+    first_aad, first_ct, first_tag = normalised[0]
+    mask = _gcm_ghash(field, hash_key, first_aad, first_ct) + (
+        _gcm_block_to_field(field, first_tag)
+    )
+    forged = _gcm_ghash(field, hash_key, to_bytes(aad), to_bytes(ciphertext)) + mask
+    return _gcm_field_to_block(forged)
+
+
+def poly1305(key: bytes | str, message: bytes | str) -> bytes:
+    """Compute a Poly1305 one-time MAC (RFC 8439).
+
+    Args:
+        key: 32 bytes: ``r`` (clamped) followed by ``s``, both little-endian.
+        message: Arbitrary-length message.
+
+    Returns:
+        The 16-byte tag (little-endian).
+
+    Example:
+        >>> key = bytes.fromhex(
+        ...     "85d6be7857556d337f4452fe42d506a8"
+        ...     "0103808afb0db2fd4abff6af4149f51b"
+        ... )
+        >>> poly1305(key, b"Cryptographic Forum Research Group").hex()
+        'a8061dc1305136c6c22b8baf0c0127a9'
+    """
+    raw_key = to_bytes(key)
+    if len(raw_key) != 32:
+        raise ValueError("Poly1305 keys must be 32 bytes")
+    r = int.from_bytes(raw_key[:16], "little")
+    r &= 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF
+    s = int.from_bytes(raw_key[16:], "little")
+    prime = (1 << 130) - 5
+    accumulator = 0
+    data = to_bytes(message)
+    for offset in range(0, len(data), 16):
+        block = data[offset : offset + 16]
+        number = int.from_bytes(block + b"\x01", "little")
+        accumulator = (accumulator + number) * r % prime
+    return ((accumulator + s) % (1 << 128)).to_bytes(16, "little")
+
+
+def chacha20_poly1305_encrypt(
+    plaintext: bytes | str,
+    key: bytes | str,
+    nonce: bytes | str,
+    *,
+    aad: bytes | str = b"",
+) -> tuple[bytes, bytes]:
+    """Encrypt and authenticate with ChaCha20-Poly1305 (RFC 8439).
+
+    Returns:
+        ``(ciphertext, tag)``.
+    """
+    from Crypto.Cipher import ChaCha20_Poly1305
+
+    cipher = ChaCha20_Poly1305.new(key=to_bytes(key), nonce=to_bytes(nonce))
+    if aad:
+        cipher.update(to_bytes(aad))
+    return cipher.encrypt_and_digest(to_bytes(plaintext))
+
+
+def chacha20_poly1305_decrypt(
+    ciphertext: bytes | str,
+    tag: bytes | str,
+    key: bytes | str,
+    nonce: bytes | str,
+    *,
+    aad: bytes | str = b"",
+) -> bytes:
+    """Decrypt and verify ChaCha20-Poly1305 data.
+
+    Raises:
+        ValueError: if the tag does not verify.
+    """
+    from Crypto.Cipher import ChaCha20_Poly1305
+
+    cipher = ChaCha20_Poly1305.new(key=to_bytes(key), nonce=to_bytes(nonce))
+    if aad:
+        cipher.update(to_bytes(aad))
+    return cipher.decrypt_and_verify(to_bytes(ciphertext), to_bytes(tag))
+
+
+def chacha20_poly1305_nonce_reuse(
+    ciphertext1: bytes | str,
+    ciphertext2: bytes | str,
+    *,
+    known_plaintext: bytes | str | None = None,
+) -> bytes:
+    """Exploit a reused ChaCha20-Poly1305 nonce.
+
+    Reusing a nonce reuses both the ChaCha20 keystream and the Poly1305 one-time
+    key.  This helper recovers ``plaintext1 XOR plaintext2`` (the keystream
+    cancels), or one plaintext when the other is known.
+
+    Raises:
+        ValueError: if the lengths differ or the known plaintext has the wrong
+            length.
+
+    Example:
+        >>> key, nonce = b"k" * 32, b"n" * 12
+        >>> c1, _ = chacha20_poly1305_encrypt(b"attack at dawn", key, nonce)
+        >>> c2, _ = chacha20_poly1305_encrypt(b"defend at dusk", key, nonce)
+        >>> xor_bytes(c1, c2) == chacha20_poly1305_nonce_reuse(c1, c2)
+        True
+    """
+    combined = ctr_nonce_reuse(to_bytes(ciphertext1), to_bytes(ciphertext2))
+    if known_plaintext is None:
+        return combined
+    known = to_bytes(known_plaintext)
+    if len(known) != len(combined):
+        raise ValueError("known plaintext must match the ciphertext length")
+    return xor_bytes(combined, known)
+
+
+def many_time_pad_crib_drag(
+    ciphertexts: Sequence[bytes | str],
+    crib: bytes | str,
+    *,
+    reference: int = 0,
+    top: int = 5,
+) -> list[tuple[int, tuple[bytes, ...]]]:
+    """Drag a known plaintext fragment across many XOR-encrypted messages.
+
+    Each ciphertext is assumed to be ``plaintext XOR keystream`` with the *same*
+    keystream (a reused one-time pad).  For every offset in the reference
+    message the crib is treated as the true plaintext, the implied keystream is
+    computed, and every other message is decrypted at that offset.  Candidates
+    are ranked by :func:`fermentanyl.utils.english_score`; a wrong offset
+    decrypts to noise in the other messages.
+
+    Args:
+        ciphertexts: Two or more ciphertexts encrypted with the same pad.
+        crib: Known or guessed plaintext fragment.
+        reference: Index of the ciphertext the crib is aligned against.
+        top: Number of candidates to return.
+
+    Returns:
+        ``(offset, fragments)`` pairs, best first, where ``fragments`` holds the
+        decrypted window for every ciphertext (the reference entry equals the
+        crib).
+
+    Raises:
+        ValueError: if fewer than two ciphertexts are given, the crib is empty,
+            or ``reference`` is out of range.
+
+    Example:
+        >>> pad = bytes((7 * i + 3) % 251 for i in range(40))
+        >>> messages = [
+        ...     b"the secret meeting is at noon today",
+        ...     b"our agent waits near the old bridge",
+        ...     b"bring the package to the north gate",
+        ... ]
+        >>> ciphertexts = [xor_bytes(message, pad) for message in messages]
+        >>> offset, fragments = many_time_pad_crib_drag(
+        ...     ciphertexts, b"secret meeting", top=1
+        ... )[0]
+        >>> offset, fragments[1]
+        (4, b'agent waits ne')
+    """
+    from .utils import english_score
+
+    raw = [to_bytes(ciphertext) for ciphertext in ciphertexts]
+    if len(raw) < 2:
+        raise ValueError("crib dragging needs at least two ciphertexts")
+    if not 0 <= reference < len(raw):
+        raise ValueError("reference index is out of range")
+    needle = to_bytes(crib)
+    if not needle:
+        raise ValueError("crib must not be empty")
+    window = len(needle)
+    source = raw[reference]
+    candidates: list[tuple[float, int, tuple[bytes, ...]]] = []
+    for offset in range(len(source) - window + 1):
+        keystream = xor_bytes(source[offset : offset + window], needle)
+        if any(offset + window > len(other) for other in raw):
+            continue
+        fragments = tuple(
+            xor_bytes(other[offset : offset + window], keystream) for other in raw
+        )
+        score = sum(english_score(fragment) for fragment in fragments)
+        candidates.append((score, offset, fragments))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [(offset, fragments) for _, offset, fragments in candidates[:top]]
+
+
+def cbc_mac(
+    key: bytes | str,
+    message: bytes | str,
+    *,
+    iv: bytes | str | None = None,
+) -> bytes:
+    """Compute a raw CBC-MAC (no length padding).
+
+    The message must be a multiple of 16 bytes and the IV defaults to zeros.
+
+    Example:
+        >>> cbc_mac(b"0" * 16, b"x" * 16) == cbc_mac(b"0" * 16, b"x" * 16)
+        True
+    """
+    raw_key = _check_key(key)
+    data = to_bytes(message)
+    if not data or len(data) % 16:
+        raise ValueError("CBC-MAC messages must be a non-empty multiple of 16 bytes")
+    raw_iv = b"\x00" * 16 if iv is None else to_bytes(iv)
+    if len(raw_iv) != 16:
+        raise ValueError("CBC-MAC IV must be 16 bytes")
+    return AES.new(raw_key, AES.MODE_CBC, iv=raw_iv).encrypt(data)[-16:]
+
+
+def cbc_mac_length_extension(mac: bytes | str, block: bytes | str) -> bytes:
+    """Forge a CBC-MAC extension for a fixed-length, unpadded MAC.
+
+    If ``t = CBC-MAC(m)`` for a single block ``m``, then appending
+    ``t XOR block`` to ``m`` produces a two-block message whose CBC-MAC equals
+    ``CBC-MAC(block)``.  An attacker who can obtain the MAC of ``block`` can
+    therefore authenticate any message of the form ``m || extension``.
+
+    Args:
+        mac: The known MAC of the prefix message.
+        block: The target single block whose MAC should be transplanted.
+
+    Returns:
+        The 16-byte extension to append to the prefix message.
+
+    Example:
+        >>> key = b"0" * 16
+        >>> prefix, block = b"user=guest______", b"user=admin______"
+        >>> extension = cbc_mac_length_extension(cbc_mac(key, prefix), block)
+        >>> cbc_mac(key, prefix + extension) == cbc_mac(key, block)
+        True
+    """
+    raw_mac = to_bytes(mac)
+    raw_block = to_bytes(block)
+    if len(raw_mac) != 16 or len(raw_block) != 16:
+        raise ValueError("MAC and block must both be 16 bytes")
+    return xor_bytes(raw_mac, raw_block)

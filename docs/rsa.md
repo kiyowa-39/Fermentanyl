@@ -101,3 +101,52 @@ from fermentanyl.rsa import pkcs1_v15_pad, pkcs1_v15_unpad
 block = pkcs1_v15_pad(b"secret", modulus_length)
 pkcs1_v15_unpad(block)
 ```
+
+## Partial key exposure and factoring helpers
+
+```python
+from fermentanyl.rsa import (
+    known_phi, known_private_crt_exponent, factor_with_known_bits,
+    pollard_rho, ecm_factor, roca_detect,
+)
+
+known_phi(n, phi)                              # (p, q)
+known_private_crt_exponent(n, e, dp)           # (p, q); dq is optional
+factor_with_known_bits(n, p_high, unknown_bits)  # fpylll + Coppersmith
+pollard_rho(n)                                 # small factor
+ecm_factor(n)                                  # python-flint, small factor
+roca_detect(n)                                 # True/False fingerprint
+```
+
+`known_phi` solves the quadratic whose roots are the primes. `known_private_crt_exponent`
+searches the small multipliers `k` in `e*dp - 1 = k*(p - 1)`. `factor_with_known_bits`
+uses the `lattice` module, so it needs `fpylll`; `ecm_factor` needs
+`python-flint` (`pip install "fermentanyl[flint]"`). `roca_detect` only detects
+the Infineon fingerprint; it does not factor the key.
+
+## Signature forgery and alternative schemes
+
+```python
+from fermentanyl.rsa import (
+    small_e_signature_forgery, rabin_encrypt, rabin_decrypt,
+    paillier_keygen, paillier_encrypt, paillier_decrypt,
+)
+
+signature = small_e_signature_forgery(message, n, e=3)
+c = rabin_encrypt(message, n)
+roots = rabin_decrypt(c, p, q)                 # all four roots
+
+n, g, lam, mu = paillier_keygen(1024)
+c = paillier_encrypt(message, n, g)
+paillier_decrypt(c, n, lam, mu)
+```
+
+`small_e_signature_forgery` implements Bleichenbacher's 2006 attack against a
+PKCS#1 v1.5 verifier that only checks the `00 01 FF..FF 00` prefix and looks for
+the digest anywhere in the block. It requires `e == 3` and a modulus with plenty
+of spare room (roughly 1536 bits or more for SHA-256). The example in the
+docstring shows the verification step.
+
+Rabin is the `e = 2` analogue of RSA: decryption returns four square roots and
+the caller picks the meaningful one. Paillier is additively homomorphic, so
+`c1 * c2 mod n**2` decrypts to `m1 + m2 mod n`.

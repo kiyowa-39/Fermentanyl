@@ -32,9 +32,16 @@ __all__ = [
     "ecdsa_verify",
     "invalid_curve_attack",
     "invalid_curve_for_point",
+    "montgomery_point_to_weierstrass",
+    "montgomery_to_twisted_edwards",
+    "montgomery_to_weierstrass",
+    "mov_attack",
     "pohlig_hellman_ecc",
     "singular_curve_dlog",
     "small_subgroup_attack",
+    "smart_attack",
+    "twisted_edwards_to_montgomery",
+    "weierstrass_to_montgomery",
 ]
 
 
@@ -713,3 +720,469 @@ def check_curve_weaknesses(
             elif not (order * G).is_infinity:
                 warnings.append("claimed order does not annihilate generator G")
     return warnings
+
+
+# ---------------------------------------------------------------------------
+# Smart's attack on anomalous curves
+# ---------------------------------------------------------------------------
+
+
+class _Padic:
+    """A p-adic number stored as ``value * p**valuation`` modulo ``p**precision``."""
+
+    __slots__ = ("precision", "prime", "valuation", "value")
+
+    def __init__(
+        self,
+        value: int,
+        valuation: int,
+        prime: int,
+        precision: int,
+    ) -> None:
+        self.prime = prime
+        self.precision = precision
+        modulus = prime**precision
+        if value == 0:
+            self.value = 0
+            self.valuation = 0
+            return
+        value %= modulus
+        while value % prime == 0:
+            value //= prime
+            valuation += 1
+        self.value = value
+        self.valuation = valuation
+
+    @classmethod
+    def of(cls, value: int, prime: int, precision: int) -> _Padic:
+        return cls(value, 0, prime, precision)
+
+    @property
+    def is_zero(self) -> bool:
+        return self.value == 0
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _Padic):
+            return NotImplemented
+        return self.value == other.value and self.valuation == other.valuation
+
+    def __hash__(self) -> int:
+        return hash((self.value, self.valuation))
+
+    def __add__(self, other: _Padic) -> _Padic:
+        if self.is_zero:
+            return other
+        if other.is_zero:
+            return self
+        low, high = (
+            (self, other) if self.valuation <= other.valuation else (other, self)
+        )
+        shift = high.valuation - low.valuation
+        if shift >= self.precision:
+            return low
+        modulus = self.prime**self.precision
+        value = (low.value + high.value * self.prime**shift) % modulus
+        return _Padic(value, low.valuation, self.prime, self.precision)
+
+    def __neg__(self) -> _Padic:
+        if self.is_zero:
+            return self
+        modulus = self.prime**self.precision
+        return _Padic(-self.value % modulus, self.valuation, self.prime, self.precision)
+
+    def __sub__(self, other: _Padic) -> _Padic:
+        return self + (-other)
+
+    def __mul__(self, other: _Padic) -> _Padic:
+        if self.is_zero or other.is_zero:
+            return _Padic(0, 0, self.prime, self.precision)
+        modulus = self.prime**self.precision
+        return _Padic(
+            self.value * other.value % modulus,
+            self.valuation + other.valuation,
+            self.prime,
+            self.precision,
+        )
+
+    def __truediv__(self, other: _Padic) -> _Padic:
+        if other.is_zero:
+            raise ValueError("p-adic division by zero")
+        modulus = self.prime**self.precision
+        inverse = _Padic(
+            modinv(other.value, modulus), -other.valuation, self.prime, self.precision
+        )
+        return self * inverse
+
+    def unit(self) -> int:
+        """Return ``value * p**valuation mod p`` (requires valuation 0)."""
+        if self.valuation != 0:
+            raise ValueError("value is not a p-adic unit")
+        return self.value % self.prime
+
+
+def _padic_lift(
+    curve: EllipticCurve,
+    point: Point,
+    precision: int,
+) -> tuple[_Padic, _Padic]:
+    p = curve.p
+    if point.x is None or point.y is None:
+        raise AttackNotApplicable("cannot lift the point at infinity")
+    x, y = point.x, point.y
+    modulus = p**precision
+    rhs = (pow(x, 3, modulus) + curve.a * x + curve.b) % modulus
+    difference = (rhs - y * y) % modulus
+    if difference % p:
+        raise AttackNotApplicable("point does not lift to the p-adics")
+    try:
+        slope = difference // p * modinv(2 * y % p, p) % p
+    except ValueError as exc:
+        raise AttackNotApplicable("point has y == 0 and cannot be lifted") from exc
+    lifted = y + p * slope
+    if (lifted * lifted - rhs) % modulus:
+        raise AttackNotApplicable("Hensel lift failed")
+    return (
+        _Padic.of(x, p, precision),
+        _Padic.of(lifted, p, precision),
+    )
+
+
+def _padic_add(
+    left: tuple[_Padic, _Padic] | None,
+    right: tuple[_Padic, _Padic] | None,
+    a: _Padic,
+    precision: int,
+) -> tuple[_Padic, _Padic] | None:
+    if left is None:
+        return right
+    if right is None:
+        return left
+    x1, y1 = left
+    x2, y2 = right
+    prime = x1.prime
+    if x1 == x2:
+        if (y1 + y2).is_zero:
+            return None
+        slope = (_Padic.of(3, prime, precision) * x1 * x1 + a) / (
+            _Padic.of(2, prime, precision) * y1
+        )
+    else:
+        slope = (y2 - y1) / (x2 - x1)
+    x3 = slope * slope - x1 - x2
+    y3 = slope * (x1 - x3) - y1
+    return (x3, y3)
+
+
+def _padic_mul(
+    scalar: int,
+    point: tuple[_Padic, _Padic],
+    a: _Padic,
+    precision: int,
+) -> tuple[_Padic, _Padic] | None:
+    result: tuple[_Padic, _Padic] | None = None
+    addend: tuple[_Padic, _Padic] | None = point
+    while scalar:
+        if scalar & 1:
+            result = _padic_add(result, addend, a, precision)
+        addend = _padic_add(addend, addend, a, precision)
+        scalar >>= 1
+    return result
+
+
+def smart_attack(
+    curve: EllipticCurve,
+    P: Point,
+    Q: Point,
+    *,
+    precision: int = 2,
+) -> int:
+    """Smart's attack: recover ``d`` with ``Q = d * P`` on an anomalous curve.
+
+    An anomalous curve has ``#E(F_p) == p``.  Lifting the points to the
+    ``p``-adics and using the formal logarithm turns the discrete logarithm into
+    a single division modulo ``p``.
+
+    Args:
+        curve: The curve both points live on.
+        P: Base point of order ``p``.
+        Q: Target point.
+        precision: p-adic precision; two digits are enough.
+
+    Returns:
+        The scalar ``d`` in ``[0, p)``.
+
+    Raises:
+        AttackNotApplicable: if the curve is not anomalous for ``P`` or the
+            recovered scalar does not verify.
+
+    Example:
+        >>> curve = EllipticCurve(1009, 2, 45)
+        >>> P = curve.point(1, 413)
+        >>> Q = 357 * P
+        >>> smart_attack(curve, P, Q)
+        357
+    """
+    if precision < 2:
+        raise ValueError("precision must be at least 2")
+    if P.curve != curve or Q.curve != curve:
+        raise ValueError("points must lie on the supplied curve")
+    if P.is_infinity or Q.is_infinity:
+        raise AttackNotApplicable("Smart's attack needs two finite points")
+    if not (curve.p * P).is_infinity:
+        raise AttackNotApplicable("curve is not anomalous for this point (p*P != O)")
+
+    p = curve.p
+    lifted_p = _padic_lift(curve, P, precision)
+    lifted_q = _padic_lift(curve, Q, precision)
+    a = _Padic.of(curve.a, p, precision)
+    multiple_p = _padic_mul(p, lifted_p, a, precision)
+    multiple_q = _padic_mul(p, lifted_q, a, precision)
+    if multiple_p is None or multiple_q is None:
+        raise AttackNotApplicable("p-adic multiple is the point at infinity")
+    x_p, y_p = multiple_p
+    x_q, y_q = multiple_q
+    if x_p.is_zero or y_p.is_zero or x_q.is_zero or y_q.is_zero:
+        raise AttackNotApplicable("p-adic point has a zero coordinate")
+    ratio = x_q * y_p / (y_q * x_p)
+    if ratio.valuation != 0:
+        raise AttackNotApplicable("formal logarithm ratio is not a unit")
+    scalar = ratio.unit()
+    if scalar * P != Q:
+        raise AttackNotApplicable("recovered scalar does not verify")
+    return scalar
+
+
+_MOV_SCRIPT = """
+import sys
+p = ZZ(sys.argv[1]); a = ZZ(sys.argv[2]); b = ZZ(sys.argv[3])
+px = ZZ(sys.argv[4]); py = ZZ(sys.argv[5])
+qx = ZZ(sys.argv[6]); qy = ZZ(sys.argv[7])
+max_degree = ZZ(sys.argv[8])
+E = EllipticCurve(GF(p), [a, b])
+P = E(px, py); Q = E(qx, qy)
+n = P.order()
+m = 1
+while m <= max_degree and (p**m - 1) % n != 0:
+    m += 1
+if m > max_degree:
+    print("EMBEDDING_TOO_LARGE")
+else:
+    K = GF(p**m, 'z')
+    EK = E.change_ring(K)
+    Pk = EK(P); Qk = EK(Q)
+    order = EK.order()
+    cofactor = order // n
+    beta = None
+    alpha = None
+    for i in range(1, 200):
+        try:
+            R = cofactor * EK.lift_x(K(i))
+        except Exception:
+            continue
+        if R == EK(0):
+            continue
+        try:
+            candidate = Pk.weil_pairing(R, n)
+        except Exception:
+            continue
+        if candidate != 1:
+            beta = candidate
+            alpha = Qk.weil_pairing(R, n)
+            break
+    if beta is None:
+        print("PAIRING_FAILED")
+    else:
+        print(discrete_log(alpha, beta))
+"""
+
+
+def mov_attack(
+    curve: EllipticCurve,
+    P: Point,
+    Q: Point,
+    *,
+    max_degree: int = 6,
+    timeout: float = 300.0,
+) -> int:
+    """MOV/Frey-Rück attack: move the discrete log to a finite field.
+
+    When the embedding degree ``m`` (the smallest ``m`` with
+    ``n | p**m - 1``) is small, the Weil pairing maps the problem into
+    ``GF(p**m)`` where an index-calculus discrete log is feasible.
+
+    Args:
+        curve: Curve defined over ``GF(p)``.
+        P: Base point.
+        Q: Target point.
+        max_degree: Largest embedding degree to attempt.
+        timeout: Seconds allowed for the Sage subprocess.
+
+    Returns:
+        The scalar ``d`` with ``Q = d * P``.
+
+    Raises:
+        MissingDependencyError: if SageMath is not on ``PATH``.
+        AttackNotApplicable: if the embedding degree is too large or Sage
+            cannot finish.
+
+    Note:
+        Requires a SageMath installation; install it separately and make sure
+        ``sage`` is on ``PATH``.
+    """
+    from .backends import run_sage
+
+    if P.curve != curve or Q.curve != curve:
+        raise ValueError("points must lie on the supplied curve")
+    if P.is_infinity or Q.is_infinity:
+        raise AttackNotApplicable("MOV needs two finite points")
+    if max_degree < 1:
+        raise ValueError("max_degree must be at least 1")
+    output = run_sage(
+        _MOV_SCRIPT,
+        timeout=timeout,
+        params=(
+            curve.p,
+            curve.a,
+            curve.b,
+            P.x,
+            P.y,
+            Q.x,
+            Q.y,
+            max_degree,
+        ),
+    )
+    text = output.strip().splitlines()
+    if not text or text[-1] == "EMBEDDING_TOO_LARGE":
+        raise AttackNotApplicable(
+            f"embedding degree above {max_degree}; MOV does not apply"
+        )
+    if text[-1] == "PAIRING_FAILED":
+        raise AttackNotApplicable("could not build a non-degenerate pairing")
+    try:
+        scalar = int(text[-1])
+    except ValueError as exc:
+        raise AttackNotApplicable(f"unexpected Sage output: {text[-1]!r}") from exc
+    if scalar * P != Q:
+        raise AttackNotApplicable("Sage returned a scalar that does not verify")
+    return scalar
+
+
+# ---------------------------------------------------------------------------
+# Curve model conversions
+# ---------------------------------------------------------------------------
+
+
+def montgomery_to_weierstrass(A: int, B: int, p: int) -> tuple[int, int]:
+    """Convert ``B*y**2 = x**3 + A*x**2 + x`` to short Weierstrass form.
+
+    Returns ``(a, b)`` for ``y**2 = x**3 + a*x + b`` using the substitution
+    ``x = B*X - A/3``, ``y = B*Y``.
+
+    Example:
+        >>> from fermentanyl.numtheory import modular_sqrt
+        >>> p = 2**255 - 19
+        >>> y = modular_sqrt(9**3 + 486662 * 9 * 9 + 9, p)
+        >>> x, y = montgomery_point_to_weierstrass(9, y, 486662, 1, p)
+        >>> a, b = montgomery_to_weierstrass(486662, 1, p)
+        >>> (y * y - (x * x * x + a * x + b)) % p
+        0
+    """
+    if B % p == 0:
+        raise ValueError("B must be invertible modulo p")
+    inv_b = modinv(B, p)
+    inv_three = modinv(3, p)
+    a = (3 - A * A) * inv_b * inv_b * inv_three % p
+    b = (2 * A**3 - 9 * A) * pow(inv_b, 3, p) * pow(inv_three, 3, p) % p
+    return a, b
+
+
+def montgomery_point_to_weierstrass(
+    x: int,
+    y: int,
+    A: int,
+    B: int,
+    p: int,
+) -> tuple[int, int]:
+    """Map a Montgomery point to its Weierstrass image."""
+    if B % p == 0:
+        raise ValueError("B must be invertible modulo p")
+    inv_b = modinv(B, p)
+    inv_three = modinv(3, p)
+    return ((x + A * inv_three) * inv_b % p, y * inv_b % p)
+
+
+def weierstrass_to_montgomery(
+    a: int,
+    b: int,
+    p: int,
+    root: int,
+) -> tuple[int, int]:
+    """Convert a Weierstrass curve to a Montgomery model using a 2-torsion root.
+
+    Args:
+        a: Weierstrass ``a`` coefficient.
+        b: Weierstrass ``b`` coefficient.
+        p: Field prime.
+        root: A root of ``x**3 + a*x + b`` modulo ``p``.
+
+    Returns:
+        ``(A, B)`` for a Montgomery curve birational to the input.
+
+    Raises:
+        ValueError: if ``root`` is not a 2-torsion abscissa or the required
+            square root does not exist.
+
+    Example:
+        >>> p = 2**255 - 19
+        >>> a, b = montgomery_to_weierstrass(486662, 1, p)
+        >>> weierstrass_to_montgomery(a, b, p, 486662 * pow(3, -1, p))
+        (486662, 1)
+    """
+    root %= p
+    if (pow(root, 3, p) + a * root + b) % p:
+        raise ValueError("root is not a 2-torsion abscissa")
+    c = (3 * root * root + a) % p
+    if c == 0:
+        raise ValueError("curve is singular at this root")
+    try:
+        square = modular_sqrt(c, p)
+    except ValueError as exc:
+        raise ValueError("the curve has no rational Montgomery model here") from exc
+    inv_square = modinv(square, p)
+    A = 3 * root * inv_square % p
+    B = pow(inv_square, 3, p)
+    return A, B
+
+
+def montgomery_to_twisted_edwards(A: int, B: int, p: int) -> tuple[int, int]:
+    """Return ``(a, d)`` of the birationally equivalent twisted Edwards curve.
+
+    ``a*x**2 + y**2 = 1 + d*x**2*y**2`` with ``a = (A + 2)/B`` and
+    ``d = (A - 2)/B``.
+
+    Example:
+        >>> montgomery_to_twisted_edwards(486662, 1, 2**255 - 19)[0]
+        486664
+    """
+    if B % p == 0:
+        raise ValueError("B must be invertible modulo p")
+    inv_b = modinv(B, p)
+    return (A + 2) * inv_b % p, (A - 2) * inv_b % p
+
+
+def twisted_edwards_to_montgomery(a: int, d: int, p: int) -> tuple[int, int]:
+    """Inverse of :func:`montgomery_to_twisted_edwards`.
+
+    Returns ``(A, B)`` with ``A = 2*(a + d)/(a - d)`` and ``B = 4/(a - d)``.
+
+    Example:
+        >>> p = 2**255 - 19
+        >>> a, d = montgomery_to_twisted_edwards(486662, 1, p)
+        >>> twisted_edwards_to_montgomery(a, d, p)
+        (486662, 1)
+    """
+    difference = (a - d) % p
+    if difference == 0:
+        raise ValueError("a == d gives a singular Edwards curve")
+    inv = modinv(difference, p)
+    return 2 * (a + d) * inv % p, 4 * inv % p

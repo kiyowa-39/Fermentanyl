@@ -91,3 +91,50 @@ check_curve_weaknesses(curve, order=known_order, G=G)
 Warnings cover non-prime fields, singular curves, anomalous curves
 (`order == p`), small fields/orders, smooth/composite orders, and generator-order
 mismatches.
+
+## Smart's attack on anomalous curves
+
+```python
+from fermentanyl.ecc import EllipticCurve, smart_attack
+
+curve = EllipticCurve(1009, 2, 45)
+P = curve.point(1, 413)
+d = smart_attack(curve, P, 357 * P)   # 357
+```
+
+An anomalous curve has `#E(F_p) == p`. Lifting to the `p`-adics and using the
+formal logarithm turns the discrete log into one division modulo `p`. The
+function checks `p * P == O` and verifies the recovered scalar before returning.
+
+## MOV/Frey-Rück reduction
+
+```python
+from fermentanyl.ecc import mov_attack
+
+d = mov_attack(curve, P, Q, max_degree=6)
+```
+
+When the embedding degree `m` (the smallest `m` with `n | p**m - 1`) is small,
+the Weil pairing moves the discrete log to `GF(p**m)`. This runs SageMath in a
+subprocess, so it needs a `sage` binary on `PATH`; missing Sage raises
+`MissingDependencyError`.
+
+## Curve model conversions
+
+```python
+from fermentanyl.ecc import (
+    montgomery_to_weierstrass, montgomery_point_to_weierstrass,
+    weierstrass_to_montgomery, montgomery_to_twisted_edwards,
+    twisted_edwards_to_montgomery,
+)
+
+a, b = montgomery_to_weierstrass(A, B, p)
+wx, wy = montgomery_point_to_weierstrass(x, y, A, B, p)
+A, B = weierstrass_to_montgomery(a, b, p, root)
+a, d = montgomery_to_twisted_edwards(A, B, p)
+A, B = twisted_edwards_to_montgomery(a, d, p)
+```
+
+The Montgomery forms use `B*y**2 = x**3 + A*x**2 + x`; the Edwards form is
+`a*x**2 + y**2 = 1 + d*x**2*y**2`. Conversions raise `ValueError` when a
+required inverse, square root, or non-singularity condition fails.

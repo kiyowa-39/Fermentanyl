@@ -29,6 +29,20 @@ All notable changes to this project are documented here. The format is based on
 - The solver now recognises integer output sequences and JWT-shaped inputs.
 - Registry entries and known-answer tests for the new PRNG and brute-force
   attacks.
+- `fermentanyl.lattice`: `lll_reduce`, `bkz_reduce`, `cvp_closest_vector`,
+  `coppersmith`, `hidden_number_problem` and `ecdsa_biased_nonce` (fpylll).
+- RSA additions: `known_phi`, `known_private_crt_exponent`,
+  `factor_with_known_bits` (Coppersmith), `small_e_signature_forgery`,
+  `pollard_rho`, `ecm_factor` (python-flint), `roca_detect`, `rabin_encrypt`,
+  `rabin_decrypt`, and Paillier `paillier_keygen` / `paillier_encrypt` /
+  `paillier_decrypt`.
+- ECC additions: `smart_attack` for anomalous curves, `mov_attack` via the Sage
+  subprocess, and Montgomery/Weierstrass/twisted-Edwards model conversions.
+- AES additions: `gcm_recover_hash_key` and `gcm_forge_tag` (galois),
+  `poly1305`, ChaCha20-Poly1305 encrypt/decrypt and nonce reuse,
+  `many_time_pad_crib_drag`, `cbc_mac` and `cbc_mac_length_extension`.
+- `flint` (`python-flint`) and `gcm` (`galois`) optional extras, with a CI matrix
+  that installs each extra independently.
 
 ### Changed
 

@@ -1,3 +1,6 @@
+import hashlib
+import sys
+
 import pytest
 
 from fermentanyl import rsa
@@ -246,3 +249,117 @@ def test_franklin_reiter():
         rsa.franklin_reiter(c1, pow(message + 1, e, n) + 1, e, n)
     with pytest.raises(ValueError):
         rsa.franklin_reiter(c1, c2, 1, n)
+
+
+def test_known_phi_recovers_the_primes():
+    assert rsa.known_phi(3233, 3120) == (53, 61)
+    with pytest.raises(AttackNotApplicable):
+        rsa.known_phi(3233, 3121)
+    with pytest.raises(AttackNotApplicable):
+        rsa.known_phi(3233, 10000)
+
+
+def test_known_private_crt_exponent_recovers_the_primes():
+    n, e = 3233, 17
+    d = pow(e, -1, 3120)
+    dp, dq = d % 52, d % 60
+    assert rsa.known_private_crt_exponent(n, e, dp) == (53, 61)
+    assert rsa.known_private_crt_exponent(n, e, dp, dq) == (53, 61)
+    with pytest.raises(AttackNotApplicable):
+        rsa.known_private_crt_exponent(n, e, 7)
+    with pytest.raises(ValueError):
+        rsa.known_private_crt_exponent(n, 1, dp)
+
+
+def test_factor_with_known_bits():
+    pytest.importorskip("fpylll")
+    public, private = rsa.generate_keypair(128)
+    assert private.p is not None
+    shift = 24
+    known = private.p >> shift
+    factors = rsa.factor_with_known_bits(public.n, known, shift)
+    assert factors[0] * factors[1] == public.n
+    with pytest.raises(ValueError):
+        rsa.factor_with_known_bits(public.n, known, 0)
+    with pytest.raises(AttackNotApplicable):
+        rsa.factor_with_known_bits(public.n, public.n, shift)
+
+
+def test_small_e_signature_forgery_against_a_lax_verifier():
+    n = 1 << 2047
+    signature = rsa.small_e_signature_forgery(b"hi", n, hash_name="sha256")
+    block = pow(signature, 3, n).to_bytes(256, "big")
+    assert block.startswith(b"\x00\x01\xff")
+    assert hashlib.sha256(b"hi").digest() in block
+    with pytest.raises(ValueError, match="e == 3"):
+        rsa.small_e_signature_forgery(b"hi", n, e=17)
+    with pytest.raises(ValueError, match="unsupported hash"):
+        rsa.small_e_signature_forgery(b"hi", n, hash_name="blake2b")
+    with pytest.raises(AttackNotApplicable, match="too small"):
+        rsa.small_e_signature_forgery(b"hi", 1 << 512)
+
+
+def test_pollard_rho_finds_small_factors():
+    n = 1009 * 1013
+    factor = rsa.pollard_rho(n)
+    assert sorted((factor, n // factor)) == [1009, 1013]
+    assert rsa.pollard_rho(2 * 1009) == 2
+    with pytest.raises(ValueError):
+        rsa.pollard_rho(3)
+
+
+def test_ecm_factor_uses_flint_when_available(monkeypatch):
+    monkeypatch.setitem(sys.modules, "flint", None)
+    with pytest.raises(MissingDependencyError, match="python-flint"):
+        rsa.ecm_factor(1009 * 1013)
+    monkeypatch.undo()
+
+    pytest.importorskip("flint")
+    n = 1009 * 1013 * 1019
+    factor, other = rsa.ecm_factor(n)
+    assert factor * other == n
+    assert factor in (1009, 1013, 1019)
+    with pytest.raises(AttackNotApplicable):
+        rsa.ecm_factor(1000003)
+
+
+def test_roca_detect_recognises_the_infineon_fingerprint():
+    modulus = 1
+    for prime in rsa._ROCA_PRIMES:
+        modulus *= prime
+    p = 1000003 * modulus + pow(65537, 7, modulus)
+    q = 1000033 * modulus + pow(65537, 11, modulus)
+    assert rsa.roca_detect(p * q)
+    assert not rsa.roca_detect(3233)
+    with pytest.raises(ValueError):
+        rsa.roca_detect(1)
+
+
+def test_rabin_encrypt_and_decrypt():
+    p, q = 61, 53
+    n = p * q
+    ciphertext = rsa.rabin_encrypt(42, n)
+    assert ciphertext == 1764
+    roots = rsa.rabin_decrypt(ciphertext, p, q)
+    assert len(roots) == 4
+    assert 42 in roots
+    with pytest.raises(ValueError):
+        rsa.rabin_encrypt(n, n)
+    with pytest.raises(ValueError):
+        rsa.rabin_decrypt(ciphertext, p, p)
+    with pytest.raises(AttackNotApplicable):
+        rsa.rabin_decrypt(2, 61, 53)
+
+
+def test_paillier_homomorphic_encryption():
+    n, g, lam, mu = rsa.paillier_keygen(256)
+    c1 = rsa.paillier_encrypt(5, n, g, r=1)
+    c2 = rsa.paillier_encrypt(9, n, g, r=1)
+    assert rsa.paillier_decrypt(c1, n, lam, mu) == 5
+    assert rsa.paillier_decrypt(c1 * c2 % n**2, n, lam, mu) == 14
+    scaled = pow(c1, 3, n**2)
+    assert rsa.paillier_decrypt(scaled, n, lam, mu) == 15
+    with pytest.raises(ValueError):
+        rsa.paillier_encrypt(n, n, g)
+    with pytest.raises(ValueError):
+        rsa.paillier_encrypt(5, n, g, r=n)

@@ -1,7 +1,15 @@
+import sys
+
 import pytest
+from Crypto.Cipher import AES
 
 from fermentanyl import aes
-from fermentanyl.errors import AttackNotApplicable, OracleError
+from fermentanyl.errors import (
+    AttackNotApplicable,
+    MissingDependencyError,
+    OracleError,
+)
+from fermentanyl.utils import xor_bytes
 
 
 def test_pkcs7_padding():
@@ -176,3 +184,105 @@ def test_gcm_nonce_reuse():
     assert aes.gcm_nonce_reuse(c1, c2, known_plaintext=b"hello") == b"world"
     with pytest.raises(ValueError):
         aes.gcm_nonce_reuse(c1, c2, known_plaintext=b"hi")
+
+
+def test_poly1305_rfc_8439_vector():
+    key = bytes.fromhex(
+        "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b"
+    )
+    tag = aes.poly1305(key, b"Cryptographic Forum Research Group")
+    assert tag.hex() == "a8061dc1305136c6c22b8baf0c0127a9"
+    assert aes.poly1305(key, b"") == (
+        int.from_bytes(key[16:], "little") % 2**128
+    ).to_bytes(16, "little")
+    with pytest.raises(ValueError):
+        aes.poly1305(b"short", b"message")
+
+
+def test_chacha20_poly1305_roundtrip_and_nonce_reuse():
+    key, nonce = b"k" * 32, b"n" * 12
+    message = b"attack at dawn"
+    ciphertext, tag = aes.chacha20_poly1305_encrypt(message, key, nonce, aad=b"hdr")
+    assert ciphertext != message
+    assert (
+        aes.chacha20_poly1305_decrypt(ciphertext, tag, key, nonce, aad=b"hdr")
+        == message
+    )
+    with pytest.raises(ValueError):
+        aes.chacha20_poly1305_decrypt(ciphertext, tag, key, nonce, aad=b"other")
+
+    other, _ = aes.chacha20_poly1305_encrypt(b"defend at dusk", key, nonce)
+    combined = aes.chacha20_poly1305_nonce_reuse(ciphertext, other)
+    assert combined == xor_bytes(message, b"defend at dusk")
+    assert (
+        aes.chacha20_poly1305_nonce_reuse(ciphertext, other, known_plaintext=message)
+        == b"defend at dusk"
+    )
+    with pytest.raises(ValueError):
+        aes.chacha20_poly1305_nonce_reuse(ciphertext, b"short")
+
+
+def test_many_time_pad_crib_drag():
+    pad = bytes((7 * i + 3) % 251 for i in range(40))
+    messages = [
+        b"the secret meeting is at noon today",
+        b"our agent waits near the old bridge",
+        b"bring the package to the north gate",
+    ]
+    ciphertexts = [xor_bytes(message, pad) for message in messages]
+    results = aes.many_time_pad_crib_drag(ciphertexts, b"secret meeting", top=3)
+    offset, fragments = results[0]
+    assert offset == 4
+    assert fragments == (b"secret meeting", b"agent waits ne", b"g the package ")
+    assert all(fragments[0] == b"secret meeting" for _, fragments in results)
+    with pytest.raises(ValueError, match="at least two"):
+        aes.many_time_pad_crib_drag([ciphertexts[0]], b"secret")
+    with pytest.raises(ValueError, match="empty"):
+        aes.many_time_pad_crib_drag(ciphertexts, b"")
+    with pytest.raises(ValueError, match="out of range"):
+        aes.many_time_pad_crib_drag(ciphertexts, b"secret", reference=9)
+
+
+def test_cbc_mac_and_length_extension():
+    key = b"0" * 16
+    prefix, block = b"user=guest______", b"user=admin______"
+    mac = aes.cbc_mac(key, prefix)
+    assert mac == aes.cbc_mac(key, prefix)
+    extension = aes.cbc_mac_length_extension(mac, block)
+    forged = prefix + extension
+    assert aes.cbc_mac(key, forged) == aes.cbc_mac(key, block)
+    with pytest.raises(ValueError):
+        aes.cbc_mac(key, b"not a block")
+    with pytest.raises(ValueError):
+        aes.cbc_mac_length_extension(b"short", block)
+
+
+def test_gcm_forbidden_attack(monkeypatch):
+    monkeypatch.setitem(sys.modules, "galois", None)
+    with pytest.raises(MissingDependencyError, match=r"fermentanyl\[gcm\]"):
+        aes.gcm_recover_hash_key([(b"", b"", b"\x00" * 16)] * 2)
+    monkeypatch.undo()
+
+    pytest.importorskip("galois")
+    key, nonce = b"0123456789abcdef", b"123456789012"
+    records = []
+    for plaintext, aad in ((b"A" * 16, b"hdr"), (b"B" * 32, b"hdr")):
+        cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+        cipher.update(aad)
+        ciphertext, tag = cipher.encrypt_and_digest(plaintext)
+        records.append((aad, ciphertext, tag))
+
+    hash_key = aes.gcm_recover_hash_key(records)
+    expected = int.from_bytes(AES.new(key, AES.MODE_ECB).encrypt(b"\x00" * 16), "big")
+    assert hash_key == expected
+
+    forged_ciphertext = b"Z" * 32
+    forged_tag = aes.gcm_forge_tag(records, forged_ciphertext, aad=b"new")
+    verifier = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    verifier.update(b"new")
+    assert len(verifier.decrypt_and_verify(forged_ciphertext, forged_tag)) == 32
+
+    with pytest.raises(AttackNotApplicable, match="at least two"):
+        aes.gcm_recover_hash_key(records[:1])
+    with pytest.raises(ValueError, match="16 bytes"):
+        aes.gcm_recover_hash_key([(b"", b"", b"short"), records[0]])

@@ -7,10 +7,11 @@ full function table and installation instructions.
 | --- | --- |
 | [`utils`](utils.md) | Forgiving conversions, XOR, block splitting, text scoring |
 | [`numtheory`](numtheory.md) | CRT, modular roots, discrete logs, factoring |
-| [`rsa`](rsa.md) | Key parsing, factoring and RSA attacks |
-| [`aes`](aes.md) | AES modes, PKCS#7, padding oracle and ECB byte-at-a-time |
+| [`rsa`](rsa.md) | Key parsing, factoring, Coppersmith/partial-key and RSA attacks |
+| [`aes`](aes.md) | AES modes, PKCS#7, GCM forgery, Poly1305/ChaCha20 and CBC-MAC |
 | [`dh`](dh.md) | Diffie-Hellman, ElGamal and small-subgroup attacks |
-| [`ecc`](ecc.md) | Curve arithmetic, ECDSA and ECC oracle attacks |
+| [`ecc`](ecc.md) | Curve arithmetic, ECDSA, Smart/MOV and model conversions |
+| [`lattice`](lattice.md) | LLL/BKZ/CVP, Coppersmith, HNP and biased-nonce ECDSA |
 | [`classical`](classical.md) | Caesar, Vigenere, substitution, affine, Playfair, encodings |
 | [`decoders`](decoders.md) | Base58/62/85/91, binary, octal, Morse, ROT47, compression, uuencode, ranking |
 | [`hashes`](hashes.md) | Hash identification, length extension, CRC forging, cracking |
