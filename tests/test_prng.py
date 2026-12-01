@@ -107,14 +107,19 @@ def test_glibc_rand_known_vector_and_state():
     assert prng.glibc_rand_next(state, 5) == prng.glibc_rand_values(12345, 115)[110:]
 
 
-def test_xorshift128plus_known_vector_and_recovery():
+def test_xorshift128plus_known_vector():
     state = (0x123456789ABCDEF0, 0xFEDCBA9876543210)
-    values = prng.xorshift128plus_next(state, 3)
-    assert values == [
+    assert prng.xorshift128plus_next(state, 3) == [
         14952619425359064499,
         3668201511080300883,
         15489727136528244075,
     ]
+
+
+def test_xorshift128plus_recovery_needs_z3():
+    pytest.importorskip("z3")
+    state = (0x123456789ABCDEF0, 0xFEDCBA9876543210)
+    values = prng.xorshift128plus_next(state, 3)
     recovered = prng.xorshift128plus_recover(values)
     assert recovered == state
     assert prng.xorshift128plus_next(recovered, 3) == values
