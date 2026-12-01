@@ -107,3 +107,98 @@ def test_run_attacks_honours_budgets():
     timed = run_attacks({"n": 1009 * 1013}, budget=Budget(per_attack=1e-9))
     assert not timed.succeeded
     assert "timed out" in timed.failure
+
+
+def test_prng_cli_java_and_seed_search(capsys):
+    from fermentanyl import prng
+
+    outputs = prng.java_random_values(1234 ^ 0x5DEECE66D, 3)
+    assert main(["prng", "java", *map(str, outputs), "--next", "2", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["seed"] == 1234
+    assert len(payload["next"]) == 2
+
+    assert (
+        main(
+            [
+                "prng",
+                "java",
+                *map(str, outputs[:2]),
+                "--search-seed",
+                "--max-seed",
+                "2000",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["seed"] == 1234
+
+
+def test_prng_cli_lcg_and_bad_generator(capsys):
+    assert main(["prng", "lcg", "7", "10", "25", "4", "27", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["next"] == 14
+
+    assert main(["prng", "lcg", "--search-seed", "1", "2"]) == 2
+    assert "does not support" in capsys.readouterr().err
+
+
+def test_crack_cli_mask_wordlist_and_rules(tmp_path, capsys):
+    import hashlib
+
+    digest = hashlib.sha256(b"7").hexdigest()
+    assert main(["crack", digest, "--mask", "?d", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["found"] == "7"
+    assert main(["crack", digest, "--mask", "?l"]) == 1
+
+    wordlist = tmp_path / "words.txt"
+    wordlist.write_text("nope\n7\nabc\n", encoding="utf-8")
+    assert main(["crack", digest, "--wordlist", str(wordlist)]) == 0
+    assert "7" in capsys.readouterr().out
+
+    target = hashlib.sha256(b"ABC1").hexdigest()
+    assert (
+        main(
+            [
+                "crack",
+                target,
+                "--wordlist",
+                str(wordlist),
+                "--rules",
+                "u$1",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["found"] == "ABC1"
+
+
+def test_crack_cli_requires_a_strategy(capsys):
+    assert main(["crack", "deadbeef"]) == 2
+    assert "provide --mask" in capsys.readouterr().err
+
+
+def test_jwt_cli_crack_and_forge_none(tmp_path, capsys):
+    import base64
+    import hashlib as _hashlib
+    import hmac
+
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(b'{"a":1}').rstrip(b"=").decode()
+    signature = hmac.new(
+        b"secret", f"{header}.{payload}".encode(), _hashlib.sha256
+    ).digest()
+    token = (
+        f"{header}.{payload}."
+        f"{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
+    )
+    wordlist = tmp_path / "secrets.txt"
+    wordlist.write_text("nope\nsecret\n", encoding="utf-8")
+
+    assert main(["jwt", token, "--wordlist", str(wordlist)]) == 0
+    assert "secret" in capsys.readouterr().out
+
+    assert main(["jwt", token, "--forge-none", "--json"]) == 0
+    forged = json.loads(capsys.readouterr().out)["result"]
+    assert forged.endswith(".")
