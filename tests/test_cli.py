@@ -1,6 +1,7 @@
 import json
 
 from fermentanyl.cli import main, run_attacks
+from fermentanyl.errors import AttackTimeout
 from fermentanyl.results import Budget
 
 
@@ -99,11 +100,20 @@ def test_run_attacks_parallel_sweep():
     assert result.value == (1009, 1013)
 
 
-def test_run_attacks_honours_budgets():
+def test_run_attacks_honours_budgets(monkeypatch):
     expired = run_attacks({"n": 1009 * 1013}, budget=Budget(total=1e-9))
     assert not expired.succeeded
     assert "time budget exhausted" in expired.failure
 
-    timed = run_attacks({"n": 1009 * 1013}, budget=Budget(per_attack=1e-9))
+    # A real per-attack deadline is enforced in a worker process, and asserting
+    # it end to end races the scheduler: `future.result(timeout=t)` returns the
+    # value when the task already finished, so a fast attack can win on a loaded
+    # runner. The process-level enforcement is covered by test_backends; here we
+    # only check that the CLI reports a deadline as a failed attempt.
+    def expire(*args, **kwargs):
+        raise AttackTimeout("fake deadline")
+
+    monkeypatch.setattr("fermentanyl.cli.run_with_timeout", expire)
+    timed = run_attacks({"n": 1009 * 1013}, budget=Budget(per_attack=60))
     assert not timed.succeeded
     assert "timed out" in timed.failure
