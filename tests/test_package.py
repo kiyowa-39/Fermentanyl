@@ -76,6 +76,7 @@ def test_top_level_exports_resolve():
         "extract",
         "flags",
         "hashes",
+        "lattice",
         "numtheory",
         "prng",
         "registry",

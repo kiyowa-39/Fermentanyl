@@ -189,3 +189,76 @@ def test_check_curve_weaknesses():
         )
         == []
     )
+
+
+def test_smart_attack_on_an_anomalous_curve():
+    curve = ecc.EllipticCurve(1009, 2, 45)
+    P = curve.point(1, 413)
+    assert ecc.smart_attack(curve, P, 357 * P) == 357
+    assert ecc.smart_attack(curve, P, P) == 1
+    with pytest.raises(ValueError):
+        ecc.smart_attack(curve, P, 5 * P, precision=1)
+    with pytest.raises(ValueError):
+        ecc.smart_attack(ecc.EllipticCurve(97, 2, 3), P, 2 * P)
+    other = ecc.EllipticCurve(97, 2, 3)
+    with pytest.raises(AttackNotApplicable):
+        ecc.smart_attack(other, other.point(3, 6), other.point(0, 10))
+
+
+def test_mov_attack_reports_missing_sage_and_large_embeddings(monkeypatch):
+    curve = ecc.EllipticCurve(101, 2, 3)
+    P = curve.point(3, 6)
+    Q = 5 * P
+    from fermentanyl import backends
+
+    monkeypatch.setattr(
+        backends, "run_sage", lambda *args, **kwargs: "EMBEDDING_TOO_LARGE\n"
+    )
+    with pytest.raises(AttackNotApplicable, match="embedding degree"):
+        ecc.mov_attack(curve, P, Q, max_degree=2)
+
+    monkeypatch.setattr(
+        backends, "run_sage", lambda *args, **kwargs: "PAIRING_FAILED\n"
+    )
+    with pytest.raises(AttackNotApplicable, match="pairing"):
+        ecc.mov_attack(curve, P, Q)
+
+    monkeypatch.setattr(backends, "run_sage", lambda *args, **kwargs: "not a number\n")
+    with pytest.raises(AttackNotApplicable, match="Sage output"):
+        ecc.mov_attack(curve, P, Q)
+
+    monkeypatch.setattr(backends, "run_sage", lambda *args, **kwargs: "7\n")
+    with pytest.raises(AttackNotApplicable, match="does not verify"):
+        ecc.mov_attack(curve, P, Q)
+    with pytest.raises(ValueError):
+        ecc.mov_attack(curve, P, Q, max_degree=0)
+
+
+def test_montgomery_weierstrass_roundtrip():
+    p = 2**255 - 19
+    A, B = 486662, 1
+    a, b = ecc.montgomery_to_weierstrass(A, B, p)
+    root = A * pow(3, -1, p) % p
+    assert ecc.weierstrass_to_montgomery(a, b, p, root) == (A, B)
+    # The standard Curve25519 base point maps onto the Weierstrass model.
+    x = 9
+    y = 14781619447589544791020593568409986887264606134616475288964881837755586237401
+    wx, wy = ecc.montgomery_point_to_weierstrass(x, y, A, B, p)
+    assert (wy * wy - (wx * wx * wx + a * wx + b)) % p == 0
+    assert ((B * wx - A * pow(3, -1, p)) % p, B * wy % p) == (x, y)
+    with pytest.raises(ValueError):
+        ecc.montgomery_to_weierstrass(A, p, p)
+    with pytest.raises(ValueError):
+        ecc.weierstrass_to_montgomery(a, b, p, root + 1)
+
+
+def test_twisted_edwards_conversions():
+    p = 2**255 - 19
+    A, B = 486662, 1
+    a, d = ecc.montgomery_to_twisted_edwards(A, B, p)
+    assert a == 486664
+    assert ecc.twisted_edwards_to_montgomery(a, d, p) == (A, B)
+    with pytest.raises(ValueError):
+        ecc.montgomery_to_twisted_edwards(A, p, p)
+    with pytest.raises(ValueError):
+        ecc.twisted_edwards_to_montgomery(5, 5, p)

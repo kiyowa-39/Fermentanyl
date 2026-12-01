@@ -122,3 +122,55 @@ Bad key sizes, mismatched lengths, and invalid padding raise `ValueError`. The
 padding oracle raises `OracleError` when the callback stalls or contradicts
 itself. `ecb_byte_at_a_time` raises `AttackNotApplicable` when the oracle is not
 ECB.
+
+## GCM tag forgery
+
+Encrypting two messages under the same GCM nonce exposes the GHASH key `H`:
+
+```python
+from fermentanyl import aes
+
+records = [(aad1, ct1, tag1), (aad2, ct2, tag2)]
+H = aes.gcm_recover_hash_key(records)
+forged_tag = aes.gcm_forge_tag(records, chosen_ciphertext, aad=b"header")
+```
+
+Both functions need `galois` (`pip install "fermentanyl[gcm]"`). Recovery takes
+a few seconds because it factors a degree-`n` polynomial over `GF(2**128)`;
+the forged tag is verified with PyCryptodome's GCM implementation.
+
+## Poly1305 and ChaCha20-Poly1305
+
+```python
+tag = aes.poly1305(key32, message)
+ct, tag = aes.chacha20_poly1305_encrypt(message, key, nonce, aad=b"hdr")
+aes.chacha20_poly1305_decrypt(ct, tag, key, nonce, aad=b"hdr")
+aes.chacha20_poly1305_nonce_reuse(ct1, ct2)
+```
+
+`poly1305` is a standalone RFC 8439 implementation with the standard test
+vector in its docstring. Reusing a ChaCha20-Poly1305 nonce reuses the keystream,
+so `chacha20_poly1305_nonce_reuse` recovers `plaintext1 XOR plaintext2` (or one
+plaintext when the other is supplied).
+
+## Many-time pad crib dragging
+
+```python
+candidates = aes.many_time_pad_crib_drag(ciphertexts, b"secret", top=5)
+offset, fragments = candidates[0]
+```
+
+All ciphertexts must use the same XOR pad. The function aligns the crib against
+the reference message, decrypts every other message at that offset, and ranks
+the result by English-likeness.
+
+## CBC-MAC
+
+```python
+mac = aes.cbc_mac(key, block)
+extension = aes.cbc_mac_length_extension(mac, target_block)
+```
+
+For a fixed-length, unpadded CBC-MAC, appending `mac XOR target_block` to the
+original message makes the MAC equal to `CBC-MAC(target_block)`. The MAC input
+must be a non-empty multiple of the block size.

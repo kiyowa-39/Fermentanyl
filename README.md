@@ -24,8 +24,11 @@ attacks, and every attack verifies its result before returning it.
 - Base dependencies are `pycryptodome` and `sympy`.
 - `gmpy2` is optional and accelerates big-integer roots; a pure-Python fallback
   is always available.
-- `fpylll` is optional and required only for `boneh_durfee` and the lattice
-  extra. Missing it raises `MissingDependencyError`, never a silent wrong answer.
+- `fpylll` is optional and powers `boneh_durfee`, the `lattice` module
+  (Coppersmith/HNP/biased nonces), and `factor_with_known_bits`. Missing it
+  raises `MissingDependencyError`, never a silent wrong answer.
+- `python-flint` (`flint` extra) enables the ECM factoring helper; `galois`
+  (`gcm` extra) enables GCM tag forgery. Both are lazy imports.
 
 ## The name
 
@@ -66,8 +69,10 @@ Optional extras:
 
 ```bash
 pip install "fermentanyl[fast]"      # gmpy2 for faster big-int operations
-pip install "fermentanyl[lattice]"   # fpylll for Boneh-Durfee
+pip install "fermentanyl[lattice]"   # fpylll for lattice attacks
 pip install "fermentanyl[symbolic]"  # z3-solver for PRNG state recovery
+pip install "fermentanyl[flint]"     # python-flint for ECM factoring
+pip install "fermentanyl[gcm]"       # galois for GCM tag forgery
 pip install "fermentanyl[dev]"       # pytest, ruff, build, twine
 ```
 
@@ -291,17 +296,18 @@ except FermentanylError:
 
 ## Scope and limitations
 
-The library intentionally stays dependency-light, so a few advanced attacks are
-not included:
+The library still stays dependency-light by default, and a few specialised
+attacks remain out of scope:
 
-- **GCM tag forgery.** `gcm_nonce_reuse` recovers plaintext XOR only. Recovering
-  the GHASH key `H` and forging tags needs polynomial root finding over
-  `GF(2**128)`.
-- **General lattice attacks.** `boneh_durfee` uses `fpylll`, but general
-  Coppersmith small roots and biased-nonce ECDSA (HNP) are not implemented.
-- **Pairing attacks.** MOV and Frey-Rück reductions are not implemented;
-  `singular_curve_dlog` covers the singular-curve case.
-- **Smart's attack** for anomalous curves (`#E(F_p) == p`) is not implemented.
+- **ROCA full factorisation.** `roca_detect` recognises the Infineon fingerprint;
+  it does not run the Coppersmith-style factorisation of the ROCA key space.
+- **ECM for hard semiprimes.** `ecm_factor` delegates to python-flint and is
+  practical for factors up to roughly 60 bits, not for balanced 1024-bit keys.
+- **Poly1305 key recovery.** `poly1305` computes MACs and
+  `chacha20_poly1305_nonce_reuse` recovers keystream XOR; recovering the one-time
+  Poly1305 key from reused nonces is not implemented.
+- **MOV without Sage.** `mov_attack` ships the SageMath script but needs a `sage`
+  binary; it raises `MissingDependencyError` otherwise.
 - **factordb lookup.** The package makes no network requests.
 - **Multi-prime key generation.** `factor_with_private_exponent` factors a
   multi-prime modulus when `(n, e, d)` is known, but `generate_keypair` produces
@@ -393,6 +399,18 @@ full docstring with types, arguments, return value, and an example.
 | `crt_fault_attack` | `crt_fault_attack(n, e, message, faulty_signature, correct_signature=None)` | `(p, q)` |
 | `bleichenbacher_attack` | `bleichenbacher_attack(ciphertext, e, n, oracle, *, max_iterations=1_000_000)` | plaintext `int` |
 | `lsb_oracle_attack` | `lsb_oracle_attack(ciphertext, e, n, oracle, *, iterations=None)` | plaintext `int` |
+| `known_phi` | `known_phi(n, phi)` | sorted `(p, q)` |
+| `known_private_crt_exponent` | `known_private_crt_exponent(n, e, dp, dq=None)` | sorted `(p, q)` from a leaked CRT exponent |
+| `factor_with_known_bits` | `factor_with_known_bits(n, p_high, unknown_bits, *, m=None, t=None)` | `(p, q)`; needs `fpylll` |
+| `pollard_rho` | `pollard_rho(n, *, max_iterations=1_000_000)` | a nontrivial factor `int` |
+| `ecm_factor` | `ecm_factor(n)` | sorted `(p, q)`; needs `python-flint` |
+| `roca_detect` | `roca_detect(n, *, primes=...)` | `bool` ROCA fingerprint |
+| `small_e_signature_forgery` | `small_e_signature_forgery(message, n, *, e=3, hash_name="sha256", ff_bytes=8)` | forged signature `int` |
+| `rabin_encrypt` | `rabin_encrypt(message, n)` | `message**2 mod n` |
+| `rabin_decrypt` | `rabin_decrypt(ciphertext, p, q)` | all four roots `list[int]` |
+| `paillier_keygen` | `paillier_keygen(bits=1024)` | `(n, g, lam, mu)` |
+| `paillier_encrypt` | `paillier_encrypt(message, n, g=None, *, r=None)` | ciphertext `int` |
+| `paillier_decrypt` | `paillier_decrypt(ciphertext, n, lam, mu)` | plaintext `int` |
 | `pkcs1_v15_pad` | `pkcs1_v15_pad(message, length, *, randbytes=os.urandom)` | padded `bytes` |
 | `pkcs1_v15_unpad` | `pkcs1_v15_unpad(data)` | unpadded `bytes` |
 
@@ -424,6 +442,15 @@ full docstring with types, arguments, return value, and an example.
 | `gcm_nonce_reuse` | `gcm_nonce_reuse(ciphertext1, ciphertext2, *, known_plaintext=None)` | XOR, or the other plaintext if one is known |
 | `rc4` | `rc4(key, data)` | `bytes` (encrypt/decrypt are the same) |
 | `rc4_keystream` | `rc4_keystream(key, length)` | keystream `bytes` |
+| `gcm_recover_hash_key` | `gcm_recover_hash_key(records)` | GHASH key `H`; needs `galois` |
+| `gcm_forge_tag` | `gcm_forge_tag(records, ciphertext, *, aad=b"")` | forged 16-byte tag; needs `galois` |
+| `poly1305` | `poly1305(key, message)` | 16-byte MAC (RFC 8439) |
+| `chacha20_poly1305_encrypt` | `chacha20_poly1305_encrypt(plaintext, key, nonce, *, aad=b"")` | `(ciphertext, tag)` |
+| `chacha20_poly1305_decrypt` | `chacha20_poly1305_decrypt(ciphertext, tag, key, nonce, *, aad=b"")` | `bytes`; raises on tag failure |
+| `chacha20_poly1305_nonce_reuse` | `chacha20_poly1305_nonce_reuse(ciphertext1, ciphertext2, *, known_plaintext=None)` | XOR, or the other plaintext |
+| `many_time_pad_crib_drag` | `many_time_pad_crib_drag(ciphertexts, crib, *, reference=0, top=5)` | ranked `[(offset, fragments)]` |
+| `cbc_mac` | `cbc_mac(key, message, *, iv=None)` | 16-byte CBC-MAC |
+| `cbc_mac_length_extension` | `cbc_mac_length_extension(mac, block)` | 16-byte extension |
 
 ### `fermentanyl.dh`
 
@@ -453,7 +480,25 @@ full docstring with types, arguments, return value, and an example.
 | `small_subgroup_attack` | `small_subgroup_attack(oracle, generators)` | `(d_mod_m, m)` |
 | `invalid_curve_for_point` | `invalid_curve_for_point(curve, x, y)` | invalid `EllipticCurve` through `(x, y)` |
 | `invalid_curve_attack` | `invalid_curve_attack(oracle, invalid_points)` | `(d_mod_m, m)` |
+| `smart_attack` | `smart_attack(curve, P, Q, *, precision=2)` | `d` for anomalous curves |
+| `mov_attack` | `mov_attack(curve, P, Q, *, max_degree=6, timeout=300.0)` | `d`; needs SageMath |
+| `montgomery_to_weierstrass` | `montgomery_to_weierstrass(A, B, p)` | `(a, b)` |
+| `montgomery_point_to_weierstrass` | `montgomery_point_to_weierstrass(x, y, A, B, p)` | `(X, Y)` |
+| `weierstrass_to_montgomery` | `weierstrass_to_montgomery(a, b, p, root)` | `(A, B)` |
+| `montgomery_to_twisted_edwards` | `montgomery_to_twisted_edwards(A, B, p)` | `(a, d)` |
+| `twisted_edwards_to_montgomery` | `twisted_edwards_to_montgomery(a, d, p)` | `(A, B)` |
 | `check_curve_weaknesses` | `check_curve_weaknesses(curve, *, order=None, G=None)` | `list[str]` of warnings |
+
+### `fermentanyl.lattice`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `lll_reduce` | `lll_reduce(basis, *, delta=0.99)` | reduced basis `list[list[int]]`; needs `fpylll` |
+| `bkz_reduce` | `bkz_reduce(basis, *, block_size=20)` | reduced basis; needs `fpylll` |
+| `cvp_closest_vector` | `cvp_closest_vector(basis, target)` | closest lattice vector |
+| `coppersmith` | `coppersmith(polynomial, modulus, bound=None, *, beta=1.0, m=None, t=None)` | verified small roots `list[int]` |
+| `hidden_number_problem` | `hidden_number_problem(samples, modulus, bound, *, max_samples=None)` | recovered `alpha` |
+| `ecdsa_biased_nonce` | `ecdsa_biased_nonce(signatures, order, *, bound)` | ECDSA/DSA private key |
 
 ### `fermentanyl.classical`
 
@@ -651,6 +696,9 @@ intended workflow, callback signatures, and failure modes.
   parsing.
 - [sympy](https://www.sympy.org/) for factoring and polynomial helpers.
 - [fpylll](https://github.com/fplll/fpylll) for the optional lattice reduction.
+- [python-flint](https://github.com/flintlib/python-flint) for the optional ECM
+  factoring helper and [galois](https://github.com/mhostetter/galois) for
+  GF(2**128) arithmetic in the GCM attacks.
 
 The implementations here are written for clarity and CTF-sized inputs, not for
 production performance or side-channel resistance.

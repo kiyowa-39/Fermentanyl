@@ -7,7 +7,7 @@ import pickle
 
 import pytest
 
-from fermentanyl import bruteforce, prng, rsa
+from fermentanyl import aes, bruteforce, ecc, lattice, prng, rsa
 from fermentanyl.registry import (
     COSTS,
     Attack,
@@ -51,11 +51,18 @@ def test_catalogue_contains_rsa_and_phase4_attacks():
     assert {"lcg_recover", "java_random_recover", "mask_attack", "jwt_crack"} <= set(
         names
     )
-    assert categories() == ("bruteforce", "prng", "rsa")
+    assert categories() == ("aes", "bruteforce", "ecc", "lattice", "prng", "rsa")
 
 
 def test_entries_are_well_formed():
-    modules = {"fermentanyl.rsa", "fermentanyl.prng", "fermentanyl.bruteforce"}
+    modules = {
+        "fermentanyl.aes",
+        "fermentanyl.bruteforce",
+        "fermentanyl.ecc",
+        "fermentanyl.lattice",
+        "fermentanyl.prng",
+        "fermentanyl.rsa",
+    }
     for attack in attacks():
         assert attack.cost in COSTS
         assert attack.input_types
@@ -80,6 +87,12 @@ def test_functions_are_the_real_implementations():
     assert get("java_random_recover").func is prng.java_random_recover
     assert get("mask_attack").func is bruteforce.mask_attack
     assert get("jwt_crack").func is bruteforce.jwt_crack
+    assert get("known_phi").func is rsa.known_phi
+    assert get("pollard_rho").func is rsa.pollard_rho
+    assert get("smart_attack").func is ecc.smart_attack
+    assert get("coppersmith").func is lattice.coppersmith
+    assert get("gcm_forge_tag").func is aes.gcm_forge_tag
+    assert get("many_time_pad_crib_drag").func is aes.many_time_pad_crib_drag
 
 
 ATTACK_CASES = {
@@ -99,6 +112,9 @@ ATTACK_CASES = {
         (prng.java_random_values(1234 ^ 0x5DEECE66D, 3),),
         1234 ^ 0x5DEECE66D,
     ),
+    "known_phi": ((3233, 3120), (53, 61)),
+    "roca_detect": ((3233,), False),
+    "rabin_decrypt": ((1764, 61, 53), [42, 1018, 2215, 3191]),
 }
 
 
@@ -119,20 +135,43 @@ def test_find_filters_by_category_and_inputs():
         "small_e_root",
         "common_modulus_attack",
         "hastad_broadcast",
+        "known_phi",
+        "known_private_crt_exponent",
+        "pollard_rho",
+        "ecm_factor",
+        "roca_detect",
+        "factor_with_known_bits",
+        "rabin_decrypt",
+        "paillier_decrypt",
+        "small_e_signature_forgery",
     ]
     assert "lcg_recover" in [attack.name for attack in find(category="prng")]
     assert "mask_attack" in [attack.name for attack in find(category="bruteforce")]
-    assert find(category="ecc") == []
-    assert [attack.name for attack in find(inputs=["n"])] == ["fermat_factor"]
+    assert [attack.name for attack in find(category="ecc")] == [
+        "smart_attack",
+        "mov_attack",
+    ]
+    assert [attack.name for attack in find(inputs=["n"])] == [
+        "fermat_factor",
+        "pollard_rho",
+        "ecm_factor",
+        "roca_detect",
+    ]
     assert [attack.name for attack in find(inputs=["n", "e"])] == [
         "fermat_factor",
         "wiener_attack",
+        "pollard_rho",
+        "ecm_factor",
+        "roca_detect",
     ]
     assert [attack.name for attack in find(inputs=["c", "e", "n"])] == [
         "fermat_factor",
         "wiener_attack",
         "small_e_root",
         "hastad_broadcast",
+        "pollard_rho",
+        "ecm_factor",
+        "roca_detect",
     ]
     assert "lcg_recover" in [attack.name for attack in find(inputs=["outputs"])]
 

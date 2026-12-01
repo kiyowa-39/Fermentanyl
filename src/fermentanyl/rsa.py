@@ -7,10 +7,12 @@ them easy to wire into a socket-based challenge script.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import secrets
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from math import comb, gcd, isqrt, prod
+from math import comb, gcd, isqrt, lcm, prod
 
 from Crypto.PublicKey import RSA as _RSA
 
@@ -27,19 +29,31 @@ __all__ = [
     "close_prime_factor",
     "common_modulus_attack",
     "crt_fault_attack",
+    "ecm_factor",
+    "factor_with_known_bits",
     "factor_with_private_exponent",
     "fermat_factor",
     "franklin_reiter",
     "generate_keypair",
     "hastad_broadcast",
+    "known_phi",
+    "known_private_crt_exponent",
     "load_private_key",
     "load_public_key",
     "lsb_oracle_attack",
+    "paillier_decrypt",
+    "paillier_encrypt",
+    "paillier_keygen",
     "pkcs1_v15_pad",
     "pkcs1_v15_unpad",
     "pollard_p_minus_1",
+    "pollard_rho",
+    "rabin_decrypt",
+    "rabin_encrypt",
     "recover_primes",
+    "roca_detect",
     "small_e_root",
+    "small_e_signature_forgery",
     "small_private_exponent_attack",
     "wiener_attack",
     "williams_p_plus_1",
@@ -1129,3 +1143,479 @@ def lsb_oracle_attack(
         prefix = (prefix << 1) | (int(oracle(c)) & 1)
     scale = 1 << rounds
     return _ceil_div(n * prefix, scale)
+
+
+def known_phi(n: int, phi: int) -> tuple[int, int]:
+    """Recover the RSA primes from ``n`` and ``phi(n)``.
+
+    Solves ``x**2 - (n - phi + 1) * x + n = 0``: the discriminant must be a
+    perfect square for the modulus to have exactly two prime factors.
+
+    Raises:
+        AttackNotApplicable: if the discriminant is not a perfect square or the
+            recovered factors do not multiply to ``n``.
+
+    Example:
+        >>> known_phi(3233, 3120)
+        (53, 61)
+    """
+    total = n - phi + 1
+    discriminant = total * total - 4 * n
+    if discriminant < 0:
+        raise AttackNotApplicable("phi is too large for this modulus")
+    root = isqrt(discriminant)
+    if root * root != discriminant:
+        raise AttackNotApplicable("n - phi + 1 squared minus 4n is not a square")
+    p, q = (total + root) // 2, (total - root) // 2
+    if p <= 1 or q <= 1 or p * q != n or (p - 1) * (q - 1) != phi:
+        raise AttackNotApplicable("recovered factors are inconsistent with phi")
+    return (p, q) if p <= q else (q, p)
+
+
+def known_private_crt_exponent(
+    n: int,
+    e: int,
+    dp: int,
+    dq: int | None = None,
+) -> tuple[int, int]:
+    """Factor ``n`` from a leaked CRT exponent ``dp = d mod (p - 1)``.
+
+    Since ``e * dp - 1`` is a multiple ``k * (p - 1)`` with ``1 <= k < e``, all
+    small ``k`` can be tried.  When ``dq`` is also leaked the same search is
+    applied to ``q`` and the results are cross-checked.
+
+    Raises:
+        AttackNotApplicable: if no candidate divides ``n``.
+
+    Example:
+        >>> d = pow(17, -1, 3120)
+        >>> known_private_crt_exponent(3233, 17, d % 60)
+        (53, 61)
+    """
+    if e < 2:
+        raise ValueError("e must be at least 2")
+    p = _factor_from_crt_exponent(n, e, dp)
+    q = _factor_from_crt_exponent(n, e, dq) if dq is not None else None
+    if p is None or (q is not None and p == q):
+        raise AttackNotApplicable("leaked CRT exponent does not reveal a factor")
+    if q is None:
+        q = n // p
+    if p * q != n or p in (1, n) or q in (1, n):
+        raise AttackNotApplicable("leaked CRT exponent does not reveal a factor")
+    return (p, q) if p <= q else (q, p)
+
+
+def _factor_from_crt_exponent(n: int, e: int, exponent: int) -> int | None:
+    if exponent <= 0:
+        return None
+    multiple = e * exponent - 1
+    for k in range(1, int(e)):
+        if multiple % k:
+            continue
+        candidate = multiple // k + 1
+        if 1 < candidate < n and n % candidate == 0:
+            return candidate
+    return None
+
+
+def factor_with_known_bits(
+    n: int,
+    p_high: int,
+    unknown_bits: int,
+    *,
+    m: int | None = None,
+    t: int | None = None,
+) -> tuple[int, int]:
+    """Factor ``n`` when the high bits of one prime are known.
+
+    The unknown low bits are written ``p = (p_high << unknown_bits) + x`` and
+    Coppersmith's method (via :mod:`fermentanyl.lattice`) finds the small root
+    ``x`` of ``p_high << unknown_bits + x == 0 (mod p)``.
+
+    The number of unknown bits must be below roughly a quarter of the bit length
+    of ``n`` (the usual Coppersmith bound for a balanced semiprime).
+
+    Args:
+        n: RSA modulus.
+        p_high: The known high bits of ``p`` (the value of ``p >> unknown_bits``).
+        unknown_bits: How many low bits are unknown.
+        m: Optional Coppersmith lattice parameter (larger = slower, more slack).
+        t: Optional number of extra shifts.
+
+    Returns:
+        Sorted ``(p, q)``.
+
+    Raises:
+        MissingDependencyError: if fpylll is not installed.
+        AttackNotApplicable: if the lattice does not recover a factor.
+
+    Note:
+        This is the standard "partial key exposure" variant where the leak is a
+        run of high bits of one prime.  Requires fpylll
+        (``pip install "fermentanyl[lattice]"``).
+    """
+    from .lattice import coppersmith
+
+    if n < 4 or p_high < 0:
+        raise ValueError("n must be composite and p_high non-negative")
+    if unknown_bits < 1:
+        raise ValueError("unknown_bits must be at least 1")
+    if p_high << unknown_bits >= n:
+        raise AttackNotApplicable("known high bits exceed the modulus")
+    constant = p_high << unknown_bits
+    roots = coppersmith([constant % n, 1], n, 1 << unknown_bits, beta=0.5, m=m, t=t)
+    for root in roots:
+        candidate = constant + root
+        if 1 < candidate < n and n % candidate == 0:
+            other = n // candidate
+            return (candidate, other) if candidate <= other else (other, candidate)
+    raise AttackNotApplicable(
+        "Coppersmith did not recover the missing bits; try more known bits or larger m"
+    )
+
+
+_DIGEST_INFO: dict[str, bytes] = {
+    "md5": bytes.fromhex("3020300c06082a864886f70d020505000410"),
+    "sha1": bytes.fromhex("3021300906052b0e03021a05000414"),
+    "sha224": bytes.fromhex("302d300d06096086480165030402040500041c"),
+    "sha256": bytes.fromhex("3031300d060960864801650304020105000420"),
+    "sha384": bytes.fromhex("3041300d060960864801650304020205000430"),
+    "sha512": bytes.fromhex("3051300d060960864801650304020305000440"),
+}
+
+
+def small_e_signature_forgery(
+    message: bytes | str,
+    n: int,
+    *,
+    e: int = 3,
+    hash_name: str = "sha256",
+    ff_bytes: int = 8,
+) -> int:
+    """Forge an RSA signature for ``e = 3`` against a lax PKCS#1 v1.5 verifier.
+
+    The attack, from Bleichenbacher's 2006 note, targets verifiers that only
+    check that the decrypted block starts with ``00 01 FF..FF 00`` and contains
+    the digest somewhere, instead of parsing the ASN.1 ``DigestInfo`` exactly at
+    the end of the block.
+
+    The forged block is placed at the top of the modulus-sized string, padded
+    with enough zero bytes that taking the integer cube root only perturbs the
+    padding.  This requires a modulus large enough for the padding plus digest
+    to fit in a quarter of its bytes (roughly 1536 bits or more for SHA-256).
+
+    Args:
+        message: The message to sign.
+        n: The public modulus (only its size is used by the forgery).
+        e: Public exponent; only ``e = 3`` is supported.
+        hash_name: Any name accepted by :mod:`hashlib` and present in the
+            built-in ``DigestInfo`` table.
+        ff_bytes: Number of ``0xFF`` bytes in the PKCS#1 padding.
+
+    Returns:
+        A signature integer ``s`` such that ``s**3`` (without modular
+        reduction) starts with the PKCS#1 v1.5 prefix and contains the digest.
+
+    Raises:
+        ValueError: if ``e != 3`` or the hash is unsupported.
+        AttackNotApplicable: if the modulus is too small for the construction.
+
+    Example:
+        >>> import hashlib
+        >>> n = 1 << 2047
+        >>> signature = small_e_signature_forgery(b"hi", n)
+        >>> hashlib.sha256(b"hi").digest() in pow(signature, 3, n).to_bytes(256, "big")
+        True
+    """
+    if e != 3:
+        raise ValueError("this forgery only supports e == 3")
+    if hash_name not in _DIGEST_INFO:
+        raise ValueError(f"unsupported hash {hash_name!r}")
+    if ff_bytes < 1:
+        raise ValueError("ff_bytes must be positive")
+    digest = hashlib.new(hash_name, to_bytes(message)).digest()
+    prefix = b"\x00\x01" + b"\xff" * ff_bytes + b"\x00"
+    block = prefix + _DIGEST_INFO[hash_name] + digest
+    size = (n.bit_length() + 7) // 8
+    slack = size - len(block)
+    if 3 * len(block) >= size:
+        raise AttackNotApplicable(
+            "modulus is too small for this forgery; the padding-plus-digest "
+            "block must fit in a third of the modulus"
+        )
+    value = int.from_bytes(block, "big") << (8 * slack)
+    root, exact = iroot(value, 3)
+    signature = root if exact else root + 1
+    forged = signature**3
+    if forged >= n:
+        raise AttackNotApplicable("forged cube exceeds the modulus")
+    data = forged.to_bytes(size, "big")
+    if not data.startswith(prefix) or digest not in data:
+        raise AttackNotApplicable("cube root did not preserve the padded digest")
+    return signature
+
+
+def pollard_rho(n: int, *, max_iterations: int = 1_000_000) -> int:
+    """Return a non-trivial factor of ``n`` with Pollard's rho (Brent variant).
+
+    Useful for moduli with a small factor after trial division fails.  The
+    function retries with different polynomial constants and never returns a
+    trivial factor.
+
+    Raises:
+        AttackNotApplicable: if no factor is found within ``max_iterations``.
+
+    Example:
+        >>> factor = pollard_rho(101 * 103)
+        >>> sorted((factor, 101 * 103 // factor))
+        [101, 103]
+    """
+    if n < 4:
+        raise ValueError("n must be at least 4")
+    if n % 2 == 0:
+        return 2
+    for constant in range(1, 32):
+        factor = _brent_rho(n, constant, max_iterations)
+        if factor is not None and 1 < factor < n:
+            return factor
+    raise AttackNotApplicable(
+        f"Pollard rho found no factor within {max_iterations} iterations"
+    )
+
+
+def _brent_rho(n: int, constant: int, max_iterations: int) -> int | None:
+    y, r, q = 2, 1, 1
+    g = 1
+    x = ys = 2
+    steps = 0
+    while g == 1 and steps < max_iterations:
+        x = y
+        for _ in range(r):
+            y = (y * y + constant) % n
+        k = 0
+        while k < r and g == 1:
+            ys = y
+            for _ in range(min(128, r - k)):
+                y = (y * y + constant) % n
+                q = q * abs(x - y) % n
+                steps += 1
+            g = gcd(q, n)
+            k += 128
+        r *= 2
+    if g == n:
+        g = 1
+        y = ys
+        while g == 1 and steps < 2 * max_iterations:
+            y = (y * y + constant) % n
+            g = gcd(abs(x - y), n)
+            steps += 1
+    return g if g != n else None
+
+
+def ecm_factor(n: int) -> tuple[int, int]:
+    """Split ``n`` with the ECM/quadratic-sieve engine in python-flint.
+
+    Args:
+        n: Composite integer.
+
+    Returns:
+        Sorted ``(p, q)`` with ``p * q == n``.
+
+    Raises:
+        MissingDependencyError: if python-flint is not installed.
+        AttackNotApplicable: if ``n`` is prime or flint cannot split it.
+
+    Note:
+        Requires python-flint (``pip install "fermentanyl[flint]"``).  ECM is
+        practical when ``n`` has a factor of up to about 60 bits; a hard
+        semiprime with two large factors is not going to finish.
+    """
+    try:
+        import flint
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise MissingDependencyError(
+            "ECM factorisation needs python-flint; install it with "
+            '`pip install "fermentanyl[flint]"`'
+        ) from exc
+    if n < 4:
+        raise ValueError("n must be at least 4")
+    try:
+        factors = flint.fmpz(n).factor()
+    except Exception as exc:  # pragma: no cover - flint raises RuntimeError
+        raise AttackNotApplicable(f"flint could not factor n: {exc}") from exc
+    if not factors:
+        raise AttackNotApplicable("flint returned no factors")
+    factor = int(factors[0][0])
+    if factor in (1, n):
+        raise AttackNotApplicable("flint did not find a non-trivial factor")
+    other = n // factor
+    return (factor, other) if factor <= other else (other, factor)
+
+
+_ROCA_PRIMES = (
+    3,
+    5,
+    7,
+    11,
+    13,
+    17,
+    19,
+    23,
+    29,
+    31,
+    37,
+    41,
+    43,
+    47,
+    53,
+    59,
+)
+
+
+def roca_detect(n: int, *, primes: Sequence[int] = _ROCA_PRIMES) -> bool:
+    """Detect the ROCA (CVE-2017-15361) fingerprint in an RSA modulus.
+
+    Infineon-generated primes have the form ``p = k * M + 65537**a mod M`` where
+    ``M`` is a product of the first small primes.  Consequently ``n mod p_i``
+    lies in the subgroup generated by ``65537`` for every prime factor ``p_i``
+    of ``M``.  Checking a handful of small primes is enough to reject normal
+    keys; a ``True`` result is a strong hint, not a proof of vulnerability.
+
+    Args:
+        n: RSA modulus.
+        primes: Small primes used as fingerprints.
+
+    Returns:
+        ``True`` when every residue is in ``<65537>`` modulo the tested primes.
+
+    Example:
+        >>> roca_detect(3233)
+        False
+    """
+    if n <= 1:
+        raise ValueError("n must be greater than 1")
+    for prime in primes:
+        if prime < 3:
+            continue
+        residue = n % prime
+        if residue == 0:
+            continue
+        if not _in_generated_subgroup(residue, 65537, prime):
+            return False
+    return True
+
+
+def _in_generated_subgroup(value: int, generator: int, prime: int) -> bool:
+    current = 1
+    for _ in range(prime):
+        if current == value:
+            return True
+        current = current * generator % prime
+        if current == 1:
+            break
+    return current == value
+
+
+def rabin_encrypt(message: int, n: int) -> int:
+    """Rabin encryption: ``c = m**2 mod n``.
+
+    Example:
+        >>> rabin_encrypt(42, 3233)
+        1764
+    """
+    if not 0 <= message < n:
+        raise ValueError("message must be in [0, n)")
+    return message * message % n
+
+
+def rabin_decrypt(ciphertext: int, p: int, q: int) -> list[int]:
+    """All four Rabin square roots of ``ciphertext`` modulo ``p * q``.
+
+    Args:
+        ciphertext: ``m**2 mod n``.
+        p: First prime factor.
+        q: Second prime factor.
+
+    Returns:
+        Sorted distinct roots modulo ``p * q``.
+
+    Raises:
+        AttackNotApplicable: if ``ciphertext`` has no root modulo ``p`` or ``q``.
+
+    Example:
+        >>> 42 in rabin_decrypt(rabin_encrypt(42, 3233), 61, 53)
+        True
+    """
+    from .numtheory import modular_sqrt
+
+    if p == q or p <= 1 or q <= 1:
+        raise ValueError("p and q must be distinct primes")
+    n = p * q
+    if not 0 <= ciphertext < n:
+        raise ValueError("ciphertext must be in [0, n)")
+    try:
+        root_p = modular_sqrt(ciphertext % p, p)
+        root_q = modular_sqrt(ciphertext % q, q)
+    except ValueError as exc:
+        raise AttackNotApplicable("ciphertext is not a square modulo p or q") from exc
+    roots = {
+        crt([a, b], [p, q])[0]
+        for a in (root_p, (-root_p) % p)
+        for b in (root_q, (-root_q) % q)
+    }
+    return sorted(roots)
+
+
+def paillier_keygen(bits: int = 1024) -> tuple[int, int, int, int]:
+    """Generate a Paillier key.
+
+    Returns:
+        ``(n, g, lam, mu)`` where ``n = p * q``, ``g = n + 1``,
+        ``lam = lcm(p - 1, q - 1)`` and ``mu = lam**-1 mod n``.
+
+    Example:
+        >>> n, g, lam, mu = paillier_keygen(256)
+        >>> paillier_decrypt(paillier_encrypt(7, n, g, r=1), n, lam, mu)
+        7
+    """
+    public, private = generate_keypair(bits)
+    n = public.n
+    if private.p is None or private.q is None:  # pragma: no cover - always set
+        raise ValueError("key generation did not expose the prime factors")
+    lam = lcm(private.p - 1, private.q - 1)
+    g = n + 1
+    mu = modinv(lam, n)
+    return n, g, lam, mu
+
+
+def paillier_encrypt(
+    message: int,
+    n: int,
+    g: int | None = None,
+    *,
+    r: int | None = None,
+) -> int:
+    """Paillier encryption of ``message`` in ``[0, n)``.
+
+    ``r`` may be fixed (for tests); otherwise a fresh random unit is used.
+    """
+    if not 0 <= message < n:
+        raise ValueError("message must be in [0, n)")
+    modulus = n * n
+    g = n + 1 if g is None else g
+    while r is None:
+        candidate = secrets.randbelow(n - 1) + 1
+        if gcd(candidate, n) == 1:
+            r = candidate
+    if not 1 <= r < n or gcd(r, n) != 1:
+        raise ValueError("r must be a unit modulo n")
+    return pow(g, message, modulus) * pow(r, n, modulus) % modulus
+
+
+def paillier_decrypt(ciphertext: int, n: int, lam: int, mu: int) -> int:
+    """Paillier decryption with the private values ``(lam, mu)``."""
+    modulus = n * n
+    if not 0 <= ciphertext < modulus:
+        raise ValueError("ciphertext must be in [0, n**2)")
+    value = pow(ciphertext, lam, modulus)
+    return ((value - 1) // n) * mu % n

@@ -47,16 +47,20 @@ jobs:
         run: pytest --doctest-modules src/fermentanyl
 
   test-optional:
-    name: optional extras
+    name: optional extras (${{ matrix.spec }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: ["dev", "dev,fast", "dev,lattice", "dev,symbolic", "dev,flint", "dev,gcm"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install package with every extra
-        run: python -m pip install -e ".[dev,fast,lattice,symbolic]"
+      - name: Install package with ${{ matrix.spec }}
+        run: python -m pip install -e ".[${{ matrix.spec }}]"
       - name: Run tests
         run: pytest
       - name: Run doctests
