@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `fermentanyl.prng` gained generator-specific recovery: `java_random_recover`
+  (`java.util.Random`), `mt19937_clone_partial` / `php_mt_rand_clone` (truncated
+  31-bit MT19937), `mt19937_clone_z3` (symbolic MT), `glibc_rand_recover` and
+  `xorshift128plus_recover` (z3), plus `seed_search` with parallel chunks,
+  progress callbacks and resumable checkpoints.
+- `fermentanyl.bruteforce`: hashcat-style masks (`parse_mask`, `iter_mask`,
+  `mask_attack`), a practical rule subset (`apply_rule`, `rule_attack`), optional
+  `hashcat`/`john` subprocess wrappers with mode mapping and timeouts, and JWT
+  `jwt_crack`, `jwt_forge_none` and `jwt_alg_confusion`.
+- `ferm prng`, `ferm crack` and `ferm jwt` subcommands.
+- `symbolic` extra (`z3-solver`) for the z3-backed recovery helpers.
+- A `z3` backend probe in `fermentanyl.backends`.
+- Native seed-search scaffold (`src/fermentanyl/native/`, `fermentanyl._native`)
+  with a pure-Python fallback and parity tests. The extension is opt-in: the
+  default wheel stays pure Python, and `scripts/build_native.py` builds a wheel
+  with `SKBUILD_WHEEL_CMAKE=true`.
+- `benchmarks/seed_search.py` compares the native seed-search kernel with the
+  pure-Python fallback (non-gating).
+- The solver now recognises integer output sequences and JWT-shaped inputs.
+- Registry entries and known-answer tests for the new PRNG and brute-force
+  attacks.
+
 ### Changed
 
 - The build backend is now `scikit-build-core` instead of `hatchling`, which is

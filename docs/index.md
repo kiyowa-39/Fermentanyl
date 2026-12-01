@@ -14,11 +14,12 @@ full function table and installation instructions.
 | [`classical`](classical.md) | Caesar, Vigenere, substitution, affine, Playfair, encodings |
 | [`decoders`](decoders.md) | Base58/62/85/91, binary, octal, Morse, ROT47, compression, uuencode, ranking |
 | [`hashes`](hashes.md) | Hash identification, length extension, CRC forging, cracking |
-| [`prng`](prng.md) | LCG parameter recovery and MT19937 state cloning |
+| [`prng`](prng.md) | LCG, MT19937 (full and truncated), Java, glibc, xorshift128+, seed search |
+| [`bruteforce`](bruteforce.md) | Hashcat-style masks and rules, hashcat/john wrappers, JWT attacks |
 | [`solve`](solve.md) | Heuristic challenge-data triage |
 | [`extract`](extract.md) | RSA material from labelled text, JSON/Base64 JSON, PEM/DER |
 | [`flags`](flags.md) | Flag-prefix and custom-regex extraction |
-| [`cli`](cli.md) | `ferm solve` and `ferm rsa`, JSON/explain output, budgets and parallel sweeps |
+| [`cli`](cli.md) | `ferm solve`, `ferm rsa`, `ferm prng`, `ferm crack`, `ferm jwt`, JSON/explain output, budgets and parallel sweeps |
 | [`registry`](registry.md) | Attack catalogue: categories, inputs, cost, oracle and dependency flags |
 | [`results`](results.md) | Attempt records, confidence, per-attack and global time budgets |
 | [`backends`](backends.md) | Optional accelerators, process-based timeouts, SageMath subprocess |
