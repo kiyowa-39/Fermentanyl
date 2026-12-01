@@ -37,8 +37,60 @@ _SYMMETRIC_HINTS = re.compile(
     re.IGNORECASE,
 )
 _PRNG_HINTS = re.compile(
-    r"\b(lcg|mt19937|mersenne|rand|random|seed|state)\b", re.IGNORECASE
+    r"\b(lcg|mt19937|mersenne|rand|random|seed|state|xorshift)\b", re.IGNORECASE
 )
+_JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+
+
+def _integer_outputs(text: str) -> list[int] | None:
+    """Return a sequence of integers from JSON, comma- or line-separated text.
+
+    Space-separated numbers are *not* treated as PRNG outputs: octal, binary and
+    Morse encodings use the same shape, and guessing ``prng`` there would
+    pre-empt the decoder.  The CLI still accepts whitespace-separated values.
+    """
+    stripped = text.strip()
+    try:
+        parsed = json.loads(stripped)
+    except (TypeError, ValueError):
+        parsed = None
+    if (
+        isinstance(parsed, list)
+        and len(parsed) >= 3
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in parsed)
+    ):
+        return parsed
+    if "\n" in stripped:
+        chunks = stripped.splitlines()
+    elif "," in stripped:
+        chunks = stripped.split(",")
+    else:
+        return None
+    values: list[int] = []
+    for chunk in chunks:
+        token = chunk.strip()
+        if not token:
+            continue
+        try:
+            values.append(int(token, 0))
+        except ValueError:
+            return None
+    return values if len(values) >= 3 else None
+
+
+def _jwt_header(text: str) -> dict[str, Any] | None:
+    """Decode a JWT header without verifying the token."""
+    if not _JWT_SHAPE.match(text.strip()):
+        return None
+    import base64
+
+    part = text.strip().split(".", 1)[0]
+    try:
+        raw = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+        header = json.loads(raw)
+    except (ValueError, json.JSONDecodeError):
+        return None
+    return header if isinstance(header, dict) else None
 
 
 def _json_rsa(text: str) -> dict[str, Any] | None:
@@ -73,8 +125,8 @@ def classify(
     The classifier is heuristic.  It returns a ``kind`` for the strongest guess,
     that guess's ``score``, and every candidate under ``candidates`` so callers
     can see close alternatives.  Recognised kinds are ``flag``, ``rsa``,
-    ``encoding``, ``hash``, ``ecc``, ``symmetric``, ``prng``, ``classical``,
-    ``text`` and ``raw``.
+    ``encoding``, ``hash``, ``ecc``, ``symmetric``, ``prng``, ``jwt``,
+    ``classical``, ``text`` and ``raw``.
 
     Example:
         >>> classify("ZmxhZ3t4fQ==")["kind"]
@@ -126,6 +178,10 @@ def classify(
             add("symmetric", 60.0, "block/stream-cipher keywords")
         if _PRNG_HINTS.search(text):
             add("prng", 55.0, "generator or seed keywords")
+        if _integer_outputs(text) is not None:
+            add("prng", 70.0, "integer output sequence")
+        if _jwt_header(text) is not None:
+            add("jwt", 75.0, "JWT-shaped token")
 
         letters = sum(1 for char in text if char.isalpha())
         if letters >= 12:
@@ -174,7 +230,7 @@ def solve(
     The return value is a dictionary with ``kind``, ``value`` and ``details``
     keys.  ``kind`` is one of ``"flag"``, ``"rsa_private_key"``,
     ``"rsa_public_key"``, ``"rsa_parameters"``, ``"encoding"``, ``"hash"``,
-    ``"caesar"``, ``"xor"``, ``"text"`` or ``"raw"``.
+    ``"prng"``, ``"jwt"``, ``"caesar"``, ``"xor"``, ``"text"`` or ``"raw"``.
 
     Args:
         data: Challenge data as text or bytes.
@@ -223,6 +279,28 @@ def solve(
                 "details": {
                     "hint": "RSA values detected; factor n or apply an attack "
                     "from fermentanyl.rsa"
+                },
+            }
+
+        outputs = _integer_outputs(text)
+        if outputs is not None:
+            return {
+                "kind": "prng",
+                "value": outputs,
+                "details": {
+                    "hint": "integer outputs detected; try fermentanyl.prng."
+                    "seed_search or a generator-specific recovery helper"
+                },
+            }
+
+        header = _jwt_header(text)
+        if header is not None:
+            return {
+                "kind": "jwt",
+                "value": text.strip(),
+                "details": {
+                    "alg": header.get("alg"),
+                    "hint": "try fermentanyl.bruteforce.jwt_crack or jwt_alg_confusion",
                 },
             }
 

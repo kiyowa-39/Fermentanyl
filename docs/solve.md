@@ -23,7 +23,8 @@ classify("n = 3233\ne = 17")
 Every `solve` call returns a dictionary with:
 
 - `kind`: one of `flag`, `rsa_private_key`, `rsa_public_key`,
-  `rsa_parameters`, `encoding`, `hash`, `caesar`, `xor`, `text`, or `raw`.
+  `rsa_parameters`, `encoding`, `hash`, `prng`, `jwt`, `caesar`, `xor`, `text`,
+  or `raw`.
 - `value`: the recovered object. This is a key object for RSA keys, bytes for
   encodings/XOR/raw data, and text for flags/text/Caesar/hash input.
 - `details`: extra context such as encoding steps, the recovered flag, hash
@@ -37,10 +38,12 @@ stops early.
 1. An already-visible flag.
 2. RSA PEM keys.
 3. JSON objects with RSA-style fields (`n`, `e`, `c`, ...).
-4. Nested URL/HTML, binary, octal, Morse, ROT47, hex, Base32, Base58, Base62,
+4. JSON, comma-separated or line-separated integer sequences (PRNG outputs).
+5. JWT-shaped tokens (three Base64URL parts with a JSON header).
+6. Nested URL/HTML, binary, octal, Morse, ROT47, hex, Base32, Base58, Base62,
    Base85, Base91, Base64, uuencode, gzip, bzip2 and zlib layers.
-5. Hash digests.
-6. Caesar and single-byte XOR candidates, ranked by English/quadgram score.
+7. Hash digests.
+8. Caesar and single-byte XOR candidates, ranked by English/quadgram score.
 
 Set `try_classical=False` to skip the Caesar/XOR heuristics:
 
@@ -51,7 +54,7 @@ solve(data, try_classical=False)
 ## Classification
 
 `classify` ranks likely challenge types without running a full solve. It
-recognises `flag`, `rsa`, `encoding`, `hash`, `ecc`, `symmetric`, `prng`,
+recognises `flag`, `rsa`, `encoding`, `hash`, `ecc`, `symmetric`, `prng`, `jwt`,
 `classical`, `text` and `raw`, and returns every candidate so close alternatives
 stay visible:
 
