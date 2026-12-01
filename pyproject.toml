@@ -2,7 +2,7 @@
 # scikit-build-core builds the pure-Python wheel today; the optional
 # `fermentanyl._native` extension (src/fermentanyl/native/) plugs into the same
 # backend once a CMakeLists.txt is present.
-requires = ["scikit-build-core>=1.0"]
+requires = ["scikit-build-core>=1.0", "pybind11>=2.12"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -53,6 +53,8 @@ dependencies = [
 fast = ["gmpy2>=2.1"]
 # Boneh-Durfee needs an LLL implementation. We do not ship a hand-written LLL.
 lattice = ["fpylll>=0.6"]
+# z3-backed state recovery for partial PRNG outputs.
+symbolic = ["z3-solver>=4.12"]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
@@ -71,18 +73,19 @@ Issues = "https://github.com/kiyowa-39/fermentanyl/issues"
 Changelog = "https://github.com/kiyowa-39/fermentanyl/blob/main/CHANGELOG.md"
 
 [tool.scikit-build]
-# `wheel.cmake = false` keeps this a pure-Python build: no CMakeLists.txt, no
-# compiler. When the native extension lands, this flips to true and CMake builds
-# `fermentanyl._native`; installs without a toolchain keep the fallback module.
+# The default wheel stays pure Python: no compiler is needed and
+# `fermentanyl._native` resolves to the Python shim.  Set
+# `SKBUILD_WHEEL_CMAKE=true` (or run `scripts/build_native.py`) to compile the
+# optional `fermentanyl._native` extension; the same fallback remains available
+# when a machine has no toolchain.
 minimum-version = "build-system.requires"
 wheel.cmake = false
-# Declared up front so builds do not warn about a missing CMakeLists.txt; the
-# native target will use this floor.
-cmake.version = ">=3.15"
+cmake.version = ">=3.18"
+cmake.source-dir = "src/fermentanyl/native"
 wheel.packages = ["src/fermentanyl"]
 # Default inclusion mode: everything the source tree ships (gitignore rules
-# apply), minus local-only files. The native extension's sources will be added
-# here when they land.
+# apply), minus local-only files. The native CMake/pybind11 sources are kept in
+# the sdist so users and CI can build the extension from source.
 sdist.exclude = [
   ".github",
   ".gitignore",

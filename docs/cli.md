@@ -54,6 +54,49 @@ Options:
 `0` when an attack succeeded, `1` when nothing worked and `2` for a usage or
 runtime error.
 
+## Recover PRNG state
+
+```bash
+ferm prng java 1019800440 3683314421
+ferm prng mt19937 outputs.txt --next 10 --json
+ferm prng glibc_rand values.txt --next 5
+ferm prng xorshift128plus 14952619425359064499 3668201511080300883 --json
+ferm prng python outputs.txt --search-seed --max-seed 1000000 --jobs 4
+```
+
+`outputs` accepts integers (decimal by default, or `0x...`; `--hex` parses every
+token as hexadecimal) or a path to a file containing whitespace/comma-separated
+values. `--next` controls how many future values to print. `--search-seed`
+brute-forces the seed instead of recovering the state, with `--max-seed`,
+`--jobs` and `--checkpoint` for long sweeps. Generators that need z3 report a
+`MissingDependencyError` naming the `symbolic` extra.
+
+## Crack a digest
+
+```bash
+ferm crack 7902699be4... --mask "?d?d?d"
+ferm crack 7902699be4... --wordlist words.txt --rules u --rules 'u$1'
+ferm crack 7902699be4... --mask "?a?a?a?a?a?a" --hashcat
+ferm crack 7902699be4... --wordlist words.txt --john --algorithm md5
+```
+
+Without `--hashcat`/`--john` the pure-Python mask, rule or dictionary engine
+runs. `--checkpoint` makes a mask sweep resumable; `--timeout` bounds an
+external cracker.
+
+## JWT
+
+```bash
+ferm jwt "$TOKEN" --wordlist secrets.txt
+ferm jwt "$TOKEN" --mask "?d?d?d?d" --jobs 4
+ferm jwt "$TOKEN" --forge-none
+ferm jwt "$TOKEN" --public-key public.pem
+```
+
+The token is read from the argument; `--forge-none` rewrites the header with
+`alg=none`, while `--public-key` performs the RSA→HS256 algorithm-confusion
+forgery.
+
 ## Python API
 
 The runner is importable for scripts and tests:

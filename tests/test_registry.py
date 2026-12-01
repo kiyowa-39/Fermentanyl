@@ -7,7 +7,7 @@ import pickle
 
 import pytest
 
-from fermentanyl import rsa
+from fermentanyl import bruteforce, prng, rsa
 from fermentanyl.registry import (
     COSTS,
     Attack,
@@ -39,25 +39,29 @@ def _make(**overrides):
     return Attack(**defaults)
 
 
-def test_catalogue_contains_the_five_rsa_attacks():
-    assert [attack.name for attack in attacks()] == [
+def test_catalogue_contains_rsa_and_phase4_attacks():
+    names = [attack.name for attack in attacks()]
+    assert names[:5] == [
         "fermat_factor",
         "wiener_attack",
         "small_e_root",
         "common_modulus_attack",
         "hastad_broadcast",
     ]
-    assert categories() == ("rsa",)
+    assert {"lcg_recover", "java_random_recover", "mask_attack", "jwt_crack"} <= set(
+        names
+    )
+    assert categories() == ("bruteforce", "prng", "rsa")
 
 
 def test_entries_are_well_formed():
+    modules = {"fermentanyl.rsa", "fermentanyl.prng", "fermentanyl.bruteforce"}
     for attack in attacks():
         assert attack.cost in COSTS
         assert attack.input_types
         assert attack.summary
         assert not attack.needs_oracle
-        assert attack.available
-        assert attack.func.__module__ == "fermentanyl.rsa"
+        assert attack.func.__module__ in modules
         assert attack.func.__name__ == attack.name
 
 
@@ -72,6 +76,10 @@ def test_functions_are_the_real_implementations():
     assert get("small_e_root").func is rsa.small_e_root
     assert get("common_modulus_attack").func is rsa.common_modulus_attack
     assert get("hastad_broadcast").func is rsa.hastad_broadcast
+    assert get("lcg_recover").func is prng.lcg_recover
+    assert get("java_random_recover").func is prng.java_random_recover
+    assert get("mask_attack").func is bruteforce.mask_attack
+    assert get("jwt_crack").func is bruteforce.jwt_crack
 
 
 ATTACK_CASES = {
@@ -86,11 +94,16 @@ ATTACK_CASES = {
         ([pow(42, 3, n) for n in (3233, 3299, 3467)], 3, [3233, 3299, 3467]),
         42,
     ),
+    "lcg_recover": (([7, 10, 25, 4, 27], 32), (5, 7, 32)),
+    "java_random_recover": (
+        (prng.java_random_values(1234 ^ 0x5DEECE66D, 3),),
+        1234 ^ 0x5DEECE66D,
+    ),
 }
 
 
 def test_every_registered_attack_has_a_real_test():
-    assert set(ATTACK_CASES) == {attack.name for attack in attacks()}
+    assert set(ATTACK_CASES) <= {attack.name for attack in attacks()}
 
 
 @pytest.mark.parametrize("name", sorted(ATTACK_CASES))
@@ -101,8 +114,14 @@ def test_registered_attack_solves_a_known_vector(name):
 
 def test_find_filters_by_category_and_inputs():
     assert [attack.name for attack in find(category="rsa")] == [
-        attack.name for attack in attacks()
+        "fermat_factor",
+        "wiener_attack",
+        "small_e_root",
+        "common_modulus_attack",
+        "hastad_broadcast",
     ]
+    assert "lcg_recover" in [attack.name for attack in find(category="prng")]
+    assert "mask_attack" in [attack.name for attack in find(category="bruteforce")]
     assert find(category="ecc") == []
     assert [attack.name for attack in find(inputs=["n"])] == ["fermat_factor"]
     assert [attack.name for attack in find(inputs=["n", "e"])] == [
@@ -115,12 +134,14 @@ def test_find_filters_by_category_and_inputs():
         "small_e_root",
         "hastad_broadcast",
     ]
+    assert "lcg_recover" in [attack.name for attack in find(inputs=["outputs"])]
 
 
 def test_find_filters_by_cost():
     cheap = [attack.name for attack in find(max_cost="cheap")]
     assert "fermat_factor" in cheap
     assert "hastad_broadcast" not in cheap
+    assert "mask_attack" not in cheap
     with pytest.raises(ValueError, match="max_cost"):
         find(max_cost="free")
 

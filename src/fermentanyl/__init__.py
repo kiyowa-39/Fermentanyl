@@ -7,6 +7,7 @@ __version__ = "0.2.0"
 from . import (
     aes,
     backends,
+    bruteforce,
     classical,
     cli,
     decoders,
@@ -41,6 +42,7 @@ __all__ = [
     "aes",
     "auto_solve",
     "backends",
+    "bruteforce",
     "classical",
     "classify",
     "cli",

@@ -111,3 +111,18 @@ def test_classify_common_inputs():
     assert classify("AES-GCM nonce reuse")["kind"] == "symmetric"
     assert classify("lcg seed output")["kind"] == "prng"
     assert classify("anything")["candidates"]
+
+
+def test_solve_prng_and_jwt_shapes():
+    import base64
+
+    result = solve("5, 10, 25, 4, 27")
+    assert result["kind"] == "prng"
+    assert result["value"] == [5, 10, 25, 4, 27]
+
+    header = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(b'{"a":1}').rstrip(b"=").decode()
+    token = f"{header}.{payload}.c2ln"
+    result = solve(token)
+    assert result["kind"] == "jwt"
+    assert result["details"]["alg"] == "HS256"

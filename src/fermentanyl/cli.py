@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, bruteforce, prng
 from .backends import map_parallel, run_with_timeout
 from .errors import (
     AttackNotApplicable,
@@ -463,6 +464,174 @@ def _cmd_rsa(args: argparse.Namespace) -> int:
     return 0 if result.succeeded else 1
 
 
+def _collect_ints(values: Sequence[str], *, base: int = 0) -> list[int]:
+    numbers: list[int] = []
+    for value in values:
+        path = Path(value)
+        text = path.read_text(encoding="utf-8") if path.is_file() else value
+        numbers.extend(
+            int(token, base) for token in re.split(r"[\s,]+", text.strip()) if token
+        )
+    return numbers
+
+
+def _cmd_prng(args: argparse.Namespace) -> int:
+    outputs = _collect_ints(args.outputs, base=16 if args.hex else 0)
+    if not outputs:
+        raise ValueError("provide at least one output value")
+    generator = args.generator
+
+    if args.search_seed:
+        if generator not in {"glibc_rand", "java", "mt19937", "php_mt_rand", "python"}:
+            raise ValueError(f"{generator!r} does not support --search-seed")
+        seed = prng.seed_search(
+            generator,
+            outputs,
+            max_seed=args.max_seed,
+            workers=args.jobs,
+            checkpoint_path=args.checkpoint,
+        )
+        payload = {"generator": generator, "seed": seed}
+        if args.json:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        elif seed is None:
+            print(f"no {generator} seed found below {args.max_seed}")
+        else:
+            print(f"seed = {seed}")
+        return 0 if seed is not None else 1
+
+    if generator == "lcg":
+        payload = {"next": prng.lcg_next(outputs, args.modulus)}
+    elif generator == "java":
+        state = prng.java_random_recover(outputs)
+        values = prng.java_random_values(state, len(outputs) + args.next)
+        payload = {
+            "state": state,
+            "seed": prng.java_random_seed(state),
+            "next": values[len(outputs) :],
+        }
+    elif generator == "mt19937":
+        clone = prng.mt19937_clone(outputs)
+        payload = {"next": [clone.getrandbits(32) for _ in range(args.next)]}
+    elif generator == "mt19937-partial":
+        clone = prng.mt19937_clone_partial(outputs, bits=args.bits)
+        payload = {"next": [clone.getrandbits(args.bits) for _ in range(args.next)]}
+    elif generator == "php_mt_rand":
+        clone = prng.php_mt_rand_clone(outputs)
+        payload = {"next": [clone.getrandbits(31) for _ in range(args.next)]}
+    elif generator == "glibc":
+        state = prng.glibc_rand_recover(outputs)
+        payload = {
+            "state": list(state),
+            "next": prng.glibc_rand_next(state, args.next),
+        }
+    elif generator == "xorshift128plus":
+        state = prng.xorshift128plus_recover(outputs)
+        payload = {
+            "state": list(state),
+            "next": prng.xorshift128plus_next(state, args.next),
+        }
+    else:  # pragma: no cover - argparse restricts the choices
+        raise ValueError(f"unknown generator {generator!r}")
+
+    if args.json:
+        print(json.dumps(_jsonable(payload), indent=2, sort_keys=True))
+    else:
+        for key, value in payload.items():
+            print(f"{key} = {_format_value(value)}")
+    return 0
+
+
+def _cmd_crack(args: argparse.Namespace) -> int:
+    found: bytes | None = None
+    if args.hashcat:
+        found = bruteforce.hashcat_crack(
+            args.target,
+            wordlist=args.wordlist,
+            mask=args.mask,
+            mode=args.mode,
+            algorithm=args.algorithm,
+            timeout=args.timeout,
+        )
+    elif args.john:
+        if args.wordlist is None:
+            raise ValueError("--john requires --wordlist")
+        found = bruteforce.john_crack(
+            args.target,
+            wordlist=args.wordlist,
+            format=args.format,
+            algorithm=args.algorithm,
+            timeout=args.timeout,
+        )
+    elif args.rules:
+        if args.wordlist is None:
+            raise ValueError("--rules requires --wordlist")
+        found = bruteforce.rule_attack(
+            args.target,
+            args.wordlist,
+            args.rules,
+            algorithm=args.algorithm,
+            workers=args.jobs,
+        )
+    elif args.mask is not None:
+        found = bruteforce.mask_attack(
+            args.target,
+            args.mask,
+            algorithm=args.algorithm,
+            workers=args.jobs,
+            checkpoint_path=args.checkpoint,
+        )
+    elif args.wordlist is not None:
+        from .hashes import crack_hash
+
+        found = crack_hash(
+            args.target,
+            args.wordlist,
+            args.algorithm,
+            workers=args.jobs,
+        )
+    else:
+        raise ValueError("provide --mask, --wordlist, --hashcat or --john")
+
+    payload = {
+        "target": args.target,
+        "algorithm": args.algorithm,
+        "found": found.decode("utf-8", "replace") if found is not None else None,
+    }
+    if args.json:
+        print(json.dumps(_jsonable(payload), indent=2, sort_keys=True))
+    elif found is None:
+        print("no candidate found")
+    else:
+        print(_format_value(found))
+    return 0 if found is not None else 1
+
+
+def _cmd_jwt(args: argparse.Namespace) -> int:
+    token = args.token
+    if args.forge_none:
+        result = bruteforce.jwt_forge_none(token)
+    elif args.public_key is not None:
+        result = bruteforce.jwt_alg_confusion(
+            token, Path(args.public_key).read_bytes(), algorithm=args.algorithm
+        )
+    else:
+        secret = bruteforce.jwt_crack(
+            token,
+            wordlist=args.wordlist,
+            mask=args.mask,
+            workers=args.jobs,
+        )
+        result = secret.decode("utf-8", "replace") if secret is not None else None
+    if args.json:
+        print(json.dumps({"result": result}, indent=2, sort_keys=True))
+    elif result is None:
+        print("no secret found")
+    else:
+        print(result)
+    return 0 if result is not None else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``ferm`` argument parser.
 
@@ -555,6 +724,122 @@ def build_parser() -> argparse.ArgumentParser:
         help="show the matching attacks and why each one did or did not run",
     )
     rsa_parser.set_defaults(handler=_cmd_rsa)
+
+    prng_parser = subparsers.add_parser(
+        "prng", help="recover a toy generator state or search its seed"
+    )
+    prng_parser.add_argument(
+        "generator",
+        choices=[
+            "glibc",
+            "glibc_rand",
+            "java",
+            "lcg",
+            "mt19937",
+            "mt19937-partial",
+            "php_mt_rand",
+            "python",
+            "xorshift128plus",
+        ],
+        help="generator family",
+    )
+    prng_parser.add_argument(
+        "outputs",
+        nargs="+",
+        help="output values, or a file containing them",
+    )
+    prng_parser.add_argument(
+        "--hex", action="store_true", help="parse outputs as hexadecimal"
+    )
+    prng_parser.add_argument(
+        "--next", type=int, default=5, help="values to predict (default: 5)"
+    )
+    prng_parser.add_argument(
+        "--bits",
+        type=int,
+        default=31,
+        help="retained bits for partial MT (default: 31)",
+    )
+    prng_parser.add_argument(
+        "--modulus", type=int, default=None, help="known LCG modulus"
+    )
+    prng_parser.add_argument(
+        "--search-seed", action="store_true", help="brute-force the seed instead"
+    )
+    prng_parser.add_argument(
+        "--max-seed",
+        type=int,
+        default=1 << 24,
+        help="exclusive seed bound for --search-seed (default: 2**24)",
+    )
+    prng_parser.add_argument(
+        "--jobs", type=int, default=1, help="parallel seed-search processes"
+    )
+    prng_parser.add_argument(
+        "--checkpoint", type=Path, default=None, help="seed-search checkpoint file"
+    )
+    prng_parser.add_argument("--json", action="store_true", help="emit JSON")
+    prng_parser.set_defaults(handler=_cmd_prng)
+
+    crack_parser = subparsers.add_parser(
+        "crack", help="crack a digest with masks, rules, hashcat or john"
+    )
+    crack_parser.add_argument("target", help="hex digest or raw hash")
+    crack_parser.add_argument("--mask", default=None, help="hashcat-style mask")
+    crack_parser.add_argument("--wordlist", default=None, help="wordlist path")
+    crack_parser.add_argument(
+        "--rules",
+        action="append",
+        default=None,
+        help="hashcat rule; repeat for several rules",
+    )
+    crack_parser.add_argument(
+        "--algorithm", default="sha256", help="hash algorithm (default: sha256)"
+    )
+    crack_parser.add_argument(
+        "--mode", type=int, default=None, help="hashcat mode; overrides --algorithm"
+    )
+    crack_parser.add_argument(
+        "--format", default=None, help="John format; overrides --algorithm"
+    )
+    crack_parser.add_argument(
+        "--workers", "--jobs", dest="jobs", type=int, default=1, help="parallel workers"
+    )
+    crack_parser.add_argument(
+        "--timeout", type=float, default=None, help="external tool timeout in seconds"
+    )
+    crack_parser.add_argument(
+        "--checkpoint", type=Path, default=None, help="resume file for mask attacks"
+    )
+    crack_parser.add_argument(
+        "--hashcat", action="store_true", help="delegate to hashcat"
+    )
+    crack_parser.add_argument("--john", action="store_true", help="delegate to john")
+    crack_parser.add_argument("--json", action="store_true", help="emit JSON")
+    crack_parser.set_defaults(handler=_cmd_crack)
+
+    jwt_parser = subparsers.add_parser(
+        "jwt", help="crack a JWT secret or forge alg=none/confusion tokens"
+    )
+    jwt_parser.add_argument("token", help="JWT string")
+    jwt_parser.add_argument("--wordlist", default=None, help="wordlist path")
+    jwt_parser.add_argument("--mask", default=None, help="hashcat-style mask")
+    jwt_parser.add_argument(
+        "--forge-none", action="store_true", help="rewrite the token with alg=none"
+    )
+    jwt_parser.add_argument(
+        "--public-key", default=None, help="PEM public key for algorithm confusion"
+    )
+    jwt_parser.add_argument(
+        "--algorithm",
+        default="HS256",
+        help="HMAC algorithm for confusion (default: HS256)",
+    )
+    jwt_parser.add_argument(
+        "--workers", "--jobs", dest="jobs", type=int, default=1, help="parallel workers"
+    )
+    jwt_parser.add_argument("--json", action="store_true", help="emit JSON")
+    jwt_parser.set_defaults(handler=_cmd_jwt)
 
     return parser
 

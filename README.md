@@ -65,10 +65,21 @@ pip install fermentanyl
 Optional extras:
 
 ```bash
-pip install "fermentanyl[fast]"     # gmpy2 for faster big-int operations
-pip install "fermentanyl[lattice]"  # fpylll for Boneh-Durfee
-pip install "fermentanyl[dev]"      # pytest, ruff, build, twine
+pip install "fermentanyl[fast]"      # gmpy2 for faster big-int operations
+pip install "fermentanyl[lattice]"   # fpylll for Boneh-Durfee
+pip install "fermentanyl[symbolic]"  # z3-solver for PRNG state recovery
+pip install "fermentanyl[dev]"       # pytest, ruff, build, twine
 ```
+
+The wheel is pure Python and needs no compiler. The optional C++ seed-search
+kernel is built on demand:
+
+```bash
+python scripts/build_native.py   # sets SKBUILD_WHEEL_CMAKE=true
+```
+
+Without the extension `fermentanyl._native` falls back to an identical Python
+implementation; `prng.native_available()` reports which one is loaded.
 
 For a development checkout:
 
@@ -155,11 +166,11 @@ classify("n = 3233\ne = 17")["kind"]   # "rsa"
 ```
 
 `kind` is one of `flag`, `rsa_private_key`, `rsa_public_key`,
-`rsa_parameters`, `encoding`, `hash`, `caesar`, `xor`, `text`, or `raw`. The
-function returns a dictionary with `kind`, `value`, and `details`; it does not
-raise when it cannot identify the input. `classify` ranks the likely domain
-(`rsa`, `encoding`, `hash`, `ecc`, `symmetric`, `prng`, `classical`, ...) without
-solving it.
+`rsa_parameters`, `encoding`, `hash`, `prng`, `jwt`, `caesar`, `xor`, `text`, or
+`raw`. The function returns a dictionary with `kind`, `value`, and `details`; it
+does not raise when it cannot identify the input. `classify` ranks the likely
+domain (`rsa`, `encoding`, `hash`, `ecc`, `symmetric`, `prng`, `jwt`,
+`classical`, ...) without solving it.
 
 ## Command line
 
@@ -172,6 +183,10 @@ ferm solve challenge.txt --json --explain
 ferm rsa --n 3233 --e 17 --c 2790
 ferm rsa --n 3233 --json --verbose
 ferm rsa --n 3233 --e 17 --c 2790 --jobs 2
+ferm prng java 1019800440 3683314421 --json
+ferm prng python outputs.txt --search-seed --max-seed 1000000 --jobs 4
+ferm crack 7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451 --mask "?d"
+ferm jwt eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.c2ln --wordlist secrets.txt
 ```
 
 `ferm rsa` runs matching registry attacks cheapest-first, verifies their results
@@ -510,6 +525,37 @@ full docstring with types, arguments, return value, and an example.
 | `mt19937_temper` | `mt19937_temper(value)` | tempered 32-bit `int` |
 | `mt19937_untemper` | `mt19937_untemper(value)` | 32-bit state word `int` |
 | `mt19937_clone` | `mt19937_clone(outputs)` | `random.Random` clone; needs 624 outputs (1248 to auto-detect a mid-cycle start) |
+| `mt19937_clone_partial` | `mt19937_clone_partial(outputs, *, bits=31)` | `random.Random` clone from 1248 truncated outputs |
+| `mt19937_clone_z3` | `mt19937_clone_z3(outputs, *, bits=32, timeout=30.0)` | symbolic clone; needs the `symbolic` extra |
+| `php_mt_rand_clone` | `php_mt_rand_clone(outputs)` | `random.Random` clone from 1248 `mt_rand()` values |
+| `java_random_values` | `java_random_values(state, count=1, *, bits=32)` | next `java.util.Random` outputs |
+| `java_random_recover` | `java_random_recover(outputs)` | 48-bit state before the first output |
+| `java_random_seed` | `java_random_seed(state)` | user-facing seed (`state ^ 0x5DEECE66D`) |
+| `glibc_rand_values` | `glibc_rand_values(seed, count=1)` | glibc `rand()` stream |
+| `glibc_rand_next` | `glibc_rand_next(state, count=1)` | next outputs from a recovered state |
+| `glibc_rand_recover` | `glibc_rand_recover(outputs, *, timeout=30.0)` | 31-word state; needs z3 and 100 outputs |
+| `xorshift128plus_next` | `xorshift128plus_next(state, count=1)` | next 64-bit outputs |
+| `xorshift128plus_recover` | `xorshift128plus_recover(outputs, *, timeout=30.0)` | `(s0, s1)` state; needs z3 |
+| `seed_search` | `seed_search(generator, observed, *, max_seed=2**32, workers=None, chunk_size=2**16, progress=None, checkpoint_path=None)` | matching seed `int` or `None` |
+| `native_available` | `native_available()` | `bool`; whether the C++ extension is loaded |
+
+### `fermentanyl.bruteforce`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `parse_mask` | `parse_mask(mask, custom_charsets=None)` | per-position byte sets |
+| `mask_keyspace` | `mask_keyspace(mask, custom_charsets=None)` | candidate count `int` |
+| `iter_mask` | `iter_mask(mask, custom_charsets=None)` | iterator of candidate `bytes` |
+| `mask_attack` | `mask_attack(target, mask, *, algorithm="sha256", custom_charsets=None, workers=None, chunk_size=4096, progress=None, checkpoint_path=None)` | matching candidate `bytes` or `None` |
+| `apply_rule`, `apply_rules` | `apply_rule(word, rule)`, `apply_rules(word, rules)` | transformed `bytes` / list |
+| `rule_attack` | `rule_attack(target, wordlist, rules, *, algorithm="sha256", workers=None, chunk_size=4096, encoding="utf-8")` | matching candidate `bytes` or `None` |
+| `hashcat_mode`, `john_format` | `hashcat_mode(algorithm)`, `john_format(algorithm)` | `int` mode / `str` format |
+| `find_hashcat`, `find_john` | `find_hashcat(*, binary=None)`, `find_john(*, binary=None)` | path `str` or `None` |
+| `hashcat_crack` | `hashcat_crack(target, *, wordlist=None, mask=None, mode=None, algorithm=None, binary=None, timeout=None, extra_args=())` | plaintext `bytes` or `None` |
+| `john_crack` | `john_crack(target, *, wordlist, format=None, algorithm=None, binary=None, timeout=None, extra_args=())` | plaintext `bytes` or `None` |
+| `jwt_crack` | `jwt_crack(token, *, wordlist=None, mask=None, algorithm=None, workers=None, chunk_size=4096)` | secret `bytes` or `None` |
+| `jwt_forge_none` | `jwt_forge_none(token, *, claims=None)` | `alg=none` token `str` |
+| `jwt_alg_confusion` | `jwt_alg_confusion(token, public_key, *, algorithm="HS256")` | re-signed token `str` |
 
 ### `fermentanyl.solve`
 
