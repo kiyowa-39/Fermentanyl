@@ -89,7 +89,7 @@ def lfsr_sequence(
         length: Number of output bits to generate.
 
     Raises:
-        ValueError: for a bad seed, tap set or non-positive length.
+        ValueError: for a bad seed, tap set or negative length.
 
     Example:
         >>> lfsr_sequence([1, 0, 0, 1], [0, 1], 6)
