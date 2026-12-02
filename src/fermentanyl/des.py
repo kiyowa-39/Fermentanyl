@@ -206,14 +206,19 @@ def des3_effective_key(key: bytes | str) -> bytes:
     return components[0] + components[1] + components[2]
 
 
+def _des3_schedule(key: bytes | str) -> tuple[bytes, bytes, bytes]:
+    components = des3_key_components(des3_effective_key(key))
+    return components[0], components[1], components[2]
+
+
 def des3_is_degenerate(key: bytes | str) -> bool:
     """Does this 3DES schedule collapse to single DES?
 
     Adjacent equal components (``K1 == K2`` or ``K2 == K3``) cancel in EDE
     mode, so the schedule degenerates even when the third component differs.
     """
-    components = des3_key_components(key)
-    return components[0] == components[1] or components[1] == components[-1]
+    first, middle, last = _des3_schedule(key)
+    return first == middle or middle == last
 
 
 def des3_effective_bits(key: bytes | str) -> int:
@@ -228,10 +233,10 @@ def des3_effective_bits(key: bytes | str) -> int:
         >>> des3_effective_bits(b"K" * 24)
         56
     """
-    components = des3_key_components(key)
-    if components[0] == components[1] or components[1] == components[-1]:
+    first, middle, last = _des3_schedule(key)
+    if first == middle or middle == last:
         return 56
-    if len(components) == 2 or components[0] == components[2]:
+    if first == last:
         return 112
     return 168
 
