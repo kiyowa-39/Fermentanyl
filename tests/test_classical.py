@@ -1,6 +1,7 @@
 import pytest
 
 from fermentanyl import classical as cl
+from fermentanyl.errors import AttackNotApplicable
 
 
 def test_caesar_roundtrip_and_bruteforce():
@@ -114,3 +115,101 @@ def test_bacon():
     assert cl.bacon_decode(cl.bacon_encode("HELLO"), variant="ab") == "HELLO"
     with pytest.raises(ValueError):
         cl.bacon_encode("hello", variant="xy")
+
+
+def test_polybius():
+    assert cl.polybius_square()[0] == ["A", "B", "C", "D", "E"]
+    assert cl.polybius_encode("HELLO") == "2315313134"
+    assert cl.polybius_decode("2315313134") == "HELLO"
+    assert cl.polybius_encode("HI", separator=" ") == "23 24"
+    assert cl.polybius_decode("23 24", separator=" ") == "HI"
+    encoded = cl.polybius_encode("JIG", key="WINE")
+    assert cl.polybius_decode(encoded, key="WINE") == "IIG"
+    assert cl.polybius_decode(cl.polybius_encode("TEST123", size=6), size=6) == (
+        "TEST123"
+    )
+    with pytest.raises(ValueError, match="even"):
+        cl.polybius_decode("231")
+    with pytest.raises(ValueError, match="5 or 6"):
+        cl.polybius_square(size=7)
+
+
+def test_hill_known_vector_and_key_recovery():
+    key = [[3, 3], [2, 5]]
+    assert cl.hill_encrypt("HELP", key) == "HIAT"
+    assert cl.hill_decrypt("HIAT", key) == "HELP"
+    assert cl.hill_decrypt(cl.hill_encrypt("attack at dawn", key), key) == (
+        "ATTACKATDAWN"
+    )
+    assert cl.hill_recover_key("HELP", "HIAT", 2) == key
+    assert cl.hill_encrypt("HELP", [3, 3, 2, 5]) == "HIAT"
+
+    with pytest.raises(ValueError, match="coprime"):
+        cl.hill_encrypt("HELP", [[2, 0], [0, 2]])
+    with pytest.raises(ValueError, match="multiple"):
+        cl.hill_decrypt("HIA", key)
+    with pytest.raises(AttackNotApplicable):
+        cl.hill_recover_key("AAAA", "BBBB", 2)
+
+
+def test_autokey_known_vector_and_roundtrip():
+    assert cl.autokey_encrypt("ATTACKATDAWN", "QUEENLY") == "QNXEPVYTWTWP"
+    assert cl.autokey_decrypt("QNXEPVYTWTWP", "QUEENLY") == "ATTACKATDAWN"
+    message = "Attack at dawn, the grapes are fermenting!"
+    ciphertext = cl.autokey_encrypt(message, "WINE")
+    assert cl.autokey_decrypt(ciphertext, "WINE") == message
+    with pytest.raises(ValueError):
+        cl.autokey_encrypt("hello", "123")
+
+
+def test_beaufort_roundtrip_and_break():
+    ciphertext = cl.beaufort_encrypt("FORTIFICATION", "FORT")
+    assert cl.beaufort_decrypt(ciphertext, "FORT") == "FORTIFICATION"
+    assert cl.beaufort_encrypt(ciphertext, "FORT") == "FORTIFICATION"
+
+    message = (
+        "The quick brown fox jumps over the lazy dog while the grapes are "
+        "fermenting slowly in the cellar and the harvest moon rises."
+    )
+    encrypted = cl.beaufort_encrypt(message, "WINE")
+    key, plaintext, _ = cl.beaufort_break(encrypted)[0]
+    assert key == "wine"
+    assert plaintext == message
+
+    with pytest.raises(ValueError):
+        cl.beaufort_break("ab")
+
+
+def test_bifid_roundtrip():
+    plaintext = "DEFENDTHEEASTWALL"
+    ciphertext = cl.bifid_encrypt(plaintext, "WINE")
+    assert ciphertext != plaintext
+    assert cl.bifid_decrypt(ciphertext, "WINE") == plaintext
+    assert cl.bifid_decrypt(cl.bifid_encrypt("JIG", "WINE"), "WINE") == "IIG"
+    with pytest.raises(ValueError):
+        cl.bifid_encrypt("123", "WINE")
+
+
+def test_columnar_transposition():
+    assert cl.columnar_transposition_encrypt("HELLOWORLD", "KEY") == "EORHLODLWL"
+    assert cl.columnar_transposition_decrypt("EORHLODLWL", "KEY") == "HELLOWORLD"
+    text = "WEAREDISCOVEREDFLEEATONCE"
+    assert (
+        cl.columnar_transposition_decrypt(
+            cl.columnar_transposition_encrypt(text, "ZEBRAS"), "ZEBRAS"
+        )
+        == text
+    )
+    with pytest.raises(ValueError, match="key"):
+        cl.columnar_transposition_encrypt("HELLO", "")
+
+
+def test_adfgvx_roundtrip_and_labels():
+    assert len(cl.adfgvx_square("WINE")) == 6
+    assert cl.adfgvx_square()[5][5] == "9"
+    plaintext = "ATTACKATDAWN123"
+    ciphertext = cl.adfgvx_encrypt(plaintext, "WINE", "KEY")
+    assert set(ciphertext) <= set("ADFGVX")
+    assert cl.adfgvx_decrypt(ciphertext, "WINE", "KEY") == plaintext
+    with pytest.raises(ValueError):
+        cl.adfgvx_encrypt("...", "WINE", "KEY")
