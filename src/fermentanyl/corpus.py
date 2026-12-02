@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import multiprocessing
 import os
 import time
 from dataclasses import dataclass
@@ -43,6 +44,11 @@ __all__ = [
 
 _DIFFICULTIES = ("easy", "medium", "hard")
 _STATUSES = ("passed", "failed", "skipped")
+
+# A corpus run creates one short worker pool per case.  Spawning a fresh
+# interpreter avoids forking a parent that still has executor threads, which can
+# deadlock the child.
+_SPAWN_CONTEXT = multiprocessing.get_context("spawn")
 
 
 def default_corpus_dir() -> Path:
@@ -410,7 +416,11 @@ def run_case(case: Case, *, timeout: float | None = None) -> CaseResult:
     started = time.perf_counter()
     try:
         raw = run_with_timeout(
-            _run_solver, str(case.solver_path), case.id, timeout=limit
+            _run_solver,
+            str(case.solver_path),
+            case.id,
+            timeout=limit,
+            mp_context=_SPAWN_CONTEXT,
         )
     except AttackTimeout as exc:
         return CaseResult(
