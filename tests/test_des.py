@@ -56,6 +56,9 @@ def test_triple_des_components_and_strength():
     assert des.des3_effective_bits(two_key) == 112
     assert des.des3_effective_bits(three_key) == 168
     assert des.des3_effective_bits(degenerate) == 56
+    adjacent = b"A" * 8 + b"A" * 8 + b"B" * 8
+    assert des.des3_is_degenerate(adjacent)
+    assert des.des3_effective_bits(adjacent) == 56
 
     block = b"12345678"
     encrypted = des.des3_encrypt_block(block, three_key)
