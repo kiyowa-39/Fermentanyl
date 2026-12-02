@@ -22,6 +22,7 @@ import importlib.util
 import json
 import multiprocessing
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +50,22 @@ _STATUSES = ("passed", "failed", "skipped")
 # interpreter avoids forking a parent that still has executor threads, which can
 # deadlock the child.
 _SPAWN_CONTEXT = multiprocessing.get_context("spawn")
+
+
+def _worker_context() -> Any:
+    """Pick a start context that is safe for repeated short-lived pools.
+
+    Spawning is safest for a long-lived parent, but it needs a real ``__main__``
+    file.  Interactive sessions (``python -``, a REPL) fall back to ``fork`` on
+    POSIX so the corpus still runs there.
+    """
+    main = sys.modules.get("__main__")
+    main_file = getattr(main, "__file__", None)
+    if main_file and Path(main_file).is_file():
+        return _SPAWN_CONTEXT
+    if sys.platform != "win32":
+        return multiprocessing.get_context("fork")
+    return None
 
 
 def default_corpus_dir() -> Path:
@@ -420,7 +437,7 @@ def run_case(case: Case, *, timeout: float | None = None) -> CaseResult:
             str(case.solver_path),
             case.id,
             timeout=limit,
-            mp_context=_SPAWN_CONTEXT,
+            mp_context=_worker_context(),
         )
     except AttackTimeout as exc:
         return CaseResult(
