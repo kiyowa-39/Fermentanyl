@@ -7,7 +7,19 @@ import pickle
 
 import pytest
 
-from fermentanyl import aes, bruteforce, ecc, lattice, prng, rsa
+from fermentanyl import (
+    aes,
+    bruteforce,
+    classical,
+    des,
+    ecc,
+    lattice,
+    lfsr,
+    mitm,
+    prng,
+    rsa,
+    secretsharing,
+)
 from fermentanyl.registry import (
     COSTS,
     Attack,
@@ -51,17 +63,34 @@ def test_catalogue_contains_rsa_and_phase4_attacks():
     assert {"lcg_recover", "java_random_recover", "mask_attack", "jwt_crack"} <= set(
         names
     )
-    assert categories() == ("aes", "bruteforce", "ecc", "lattice", "prng", "rsa")
+    assert categories() == (
+        "aes",
+        "bruteforce",
+        "classical",
+        "des",
+        "ecc",
+        "lattice",
+        "lfsr",
+        "mitm",
+        "prng",
+        "rsa",
+        "secretsharing",
+    )
 
 
 def test_entries_are_well_formed():
     modules = {
         "fermentanyl.aes",
         "fermentanyl.bruteforce",
+        "fermentanyl.classical",
+        "fermentanyl.des",
         "fermentanyl.ecc",
         "fermentanyl.lattice",
+        "fermentanyl.lfsr",
+        "fermentanyl.mitm",
         "fermentanyl.prng",
         "fermentanyl.rsa",
+        "fermentanyl.secretsharing",
     }
     for attack in attacks():
         assert attack.cost in COSTS
@@ -93,6 +122,11 @@ def test_functions_are_the_real_implementations():
     assert get("coppersmith").func is lattice.coppersmith
     assert get("gcm_forge_tag").func is aes.gcm_forge_tag
     assert get("many_time_pad_crib_drag").func is aes.many_time_pad_crib_drag
+    assert get("hill_recover_key").func is classical.hill_recover_key
+    assert get("double_des_mitm").func is des.double_des_mitm
+    assert get("berlekamp_massey").func is lfsr.berlekamp_massey
+    assert get("subset_sum_mitm").func is mitm.subset_sum_mitm
+    assert get("shamir_combine").func is secretsharing.shamir_combine
 
 
 ATTACK_CASES = {
@@ -115,6 +149,12 @@ ATTACK_CASES = {
     "known_phi": ((3233, 3120), (53, 61)),
     "roca_detect": ((3233,), False),
     "rabin_decrypt": ((1764, 61, 53), [42, 1018, 2215, 3191]),
+    "hill_recover_key": (("HELP", "HIAT", 2), [[3, 3], [2, 5]]),
+    "subset_sum_mitm": (([3, 34, 4, 12, 5, 2], 9), [2, 4]),
+    "shamir_combine": (
+        ([(1, 49), (2, 56)], 257),
+        42,
+    ),
 }
 
 

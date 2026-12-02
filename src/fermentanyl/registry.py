@@ -17,7 +17,19 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from . import aes, bruteforce, ecc, lattice, prng, rsa
+from . import (
+    aes,
+    bruteforce,
+    classical,
+    des,
+    ecc,
+    lattice,
+    lfsr,
+    mitm,
+    prng,
+    rsa,
+    secretsharing,
+)
 
 __all__ = [
     "COSTS",
@@ -470,6 +482,78 @@ ATTACKS: tuple[Attack, ...] = (
         cost="cheap",
         preconditions=("the MAC covers a single unpadded block",),
     ),
+    Attack(
+        name="hill_recover_key",
+        category="classical",
+        func=classical.hill_recover_key,
+        summary="Recover a Hill matrix from a known-plaintext pair.",
+        input_types=("ciphertext", "plaintext", "size"),
+        cost="cheap",
+        preconditions=("at least size**2 known letters", "invertible block matrix"),
+    ),
+    Attack(
+        name="beaufort_break",
+        category="classical",
+        func=classical.beaufort_break,
+        summary="Break a repeating-key Beaufort cipher by frequency analysis.",
+        input_types=("ciphertext",),
+        cost="moderate",
+        preconditions=("enough letters for column statistics",),
+    ),
+    Attack(
+        name="berlekamp_massey",
+        category="lfsr",
+        func=lfsr.berlekamp_massey,
+        summary="Recover the shortest linear recurrence for a bit sequence.",
+        input_types=("bits",),
+        cost="cheap",
+        preconditions=("bits come from a linear-feedback shift register",),
+    ),
+    Attack(
+        name="shamir_combine",
+        category="secretsharing",
+        func=secretsharing.shamir_combine,
+        summary="Reconstruct a Shamir secret from threshold shares.",
+        input_types=("prime", "shares"),
+        cost="cheap",
+        preconditions=("at least threshold distinct shares",),
+    ),
+    Attack(
+        name="double_des_mitm",
+        category="des",
+        func=des.double_des_mitm,
+        summary="Recover a double-DES key pair with meet-in-the-middle.",
+        input_types=("ciphertext", "keys", "plaintext"),
+        cost="expensive",
+        preconditions=("one known 8-byte block", "a restricted candidate key set"),
+    ),
+    Attack(
+        name="triple_des_mitm_known_middle",
+        category="des",
+        func=des.triple_des_mitm_known_middle,
+        summary="Recover the outer keys of 3DES when the middle key leaks.",
+        input_types=("ciphertext", "keys", "middle_key", "plaintext"),
+        cost="expensive",
+        preconditions=("one known 8-byte block", "the middle 3DES key is known"),
+    ),
+    Attack(
+        name="subset_sum_mitm",
+        category="mitm",
+        func=mitm.subset_sum_mitm,
+        summary="Solve a small subset-sum instance by meet-in-the-middle.",
+        input_types=("target", "values"),
+        cost="moderate",
+        preconditions=("the split search fits in memory",),
+    ),
+    Attack(
+        name="meet_in_the_middle_xor",
+        category="mitm",
+        func=mitm.meet_in_the_middle_xor,
+        summary="Split an XOR key into two candidate lists and match halves.",
+        input_types=("left_candidates", "right_candidates", "target"),
+        cost="cheap",
+        preconditions=("two restricted candidate key sets",),
+    ),
 )
 
 
@@ -478,7 +562,7 @@ def attacks() -> tuple[Attack, ...]:
 
     Example:
         >>> len(attacks())
-        36
+        44
     """
     return ATTACKS
 
@@ -504,8 +588,10 @@ def categories() -> tuple[str, ...]:
     """Sorted category names present in the catalogue.
 
     Example:
-        >>> categories()
-        ('aes', 'bruteforce', 'ecc', 'lattice', 'prng', 'rsa')
+        >>> categories()[:4]
+        ('aes', 'bruteforce', 'classical', 'des')
+        >>> "secretsharing" in categories()
+        True
     """
     return tuple(sorted({attack.category for attack in ATTACKS}))
 
