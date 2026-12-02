@@ -1,0 +1,6 @@
+{
+  "block_size": 16,
+  "key": "00112233445566778899aabbccddeeff",
+  "note": "encrypt(attacker_bytes) = AES-ECB(key, attacker_bytes || secret)",
+  "secret": "flag{ecb_oracles_leak_blocks}"
+}

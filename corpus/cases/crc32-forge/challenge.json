@@ -1,0 +1,5 @@
+{
+  "flag": "flag{crc32_is_not_a_mac}",
+  "message": "user=guest",
+  "target_crc": 804280447
+}
