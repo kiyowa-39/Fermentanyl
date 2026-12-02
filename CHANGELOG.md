@@ -60,6 +60,17 @@ All notable changes to this project are documented here. The format is based on
   `many_time_pad_crib_drag`, `cbc_mac` and `cbc_mac_length_extension`.
 - `flint` (`python-flint`) and `gcm` (`galois`) optional extras, with a CI matrix
   that installs each extra independently.
+- `fermentanyl.corpus`: a deterministic 25-case regression suite of CTF-style
+  challenges under `corpus/`, with a manifest loader, per-case worker-process
+  timeouts, skip-on-missing-extra handling and the `ferm corpus` subcommand.
+  `scripts/build_corpus.py` regenerates the fixtures.
+- `docs/attacks.md`: a "which attack applies?" triage map from challenge shape
+  to module function, plus `docs/corpus.md`, `docs/benchmarks.md` and
+  `docs/docker.md`.
+- `benchmarks/attacks.py`: non-gating microbenchmarks for the RSA, AES,
+  classical, decoder, hash, LFSR, PRNG, ECC and DES hot paths.
+- A `Dockerfile` (Python 3.12-slim, non-root, `FERMENTANYL_EXTRAS` build arg,
+  `ferm` entrypoint) and `.dockerignore`.
 
 ### Changed
 
