@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `fermentanyl.classical` gained the remaining textbook ciphers: Polybius
+  squares (`polybius_square`, `polybius_encode`, `polybius_decode`), Hill with
+  known-plaintext key recovery (`hill_encrypt`, `hill_decrypt`,
+  `hill_recover_key`), Vigenere autokey, Beaufort with `beaufort_break`,
+  Bifid, columnar transposition and ADFGVX.
+- `fermentanyl.des`: DES/3DES block and ECB helpers, parity normalization,
+  weak/semi-weak key detection, 3DES component/strength inspection, double-DES
+  meet-in-the-middle and the known-middle-key 3DES meet-in-the-middle.
+- `fermentanyl.lfsr`: LFSR stepping/keystream generation, Berlekamp-Massey
+  recurrence recovery and verified keystream prediction.
+- `fermentanyl.secretsharing`: Shamir split/combine over a prime field plus
+  all-or-nothing XOR secret splitting.
+- `fermentanyl.mitm`: generic XOR key-split meet-in-the-middle and subset-sum
+  meet-in-the-middle with a memory guard.
+- Registry entries and known-answer tests for Hill key recovery, Beaufort
+  breaking, Berlekamp-Massey, Shamir reconstruction, double/3DES
+  meet-in-the-middle, subset sum and XOR key splitting.
 - `fermentanyl.prng` gained generator-specific recovery: `java_random_recover`
   (`java.util.Random`), `mt19937_clone_partial` / `php_mt_rand_clone` (truncated
   31-bit MT19937), `mt19937_clone_z3` (symbolic MT), `glibc_rand_recover` and

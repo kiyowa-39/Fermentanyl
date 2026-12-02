@@ -108,3 +108,81 @@ bacon_decode("AABBB ABAAA")            # 'HI'
 
 The 26-letter variant uses five bits per letter. `variant` is `"ab"` or `"01"`.
 Non-alphabet characters are copied by the encoder and ignored by the decoder.
+
+## Polybius and Bifid
+
+```python
+from fermentanyl.classical import (
+    polybius_square, polybius_encode, polybius_decode,
+    bifid_encrypt, bifid_decrypt,
+)
+
+polybius_encode("HELLO")             # '2315313134'
+polybius_decode("2315313134")        # 'HELLO'
+polybius_square("WINE")              # keyed 5x5 square
+polybius_encode("TEST123", size=6)   # 6x6 square with digits
+
+ct = bifid_encrypt("DEFENDTHEEASTWALL", "WINE")
+bifid_decrypt(ct, "WINE")
+```
+
+The 5x5 square merges `J` into `I`; `size=6` uses `A-Z` plus `0-9` and is the
+square used by ADFGVX. `separator=" "` makes the encoded coordinates readable.
+
+## Hill
+
+```python
+from fermentanyl.classical import hill_encrypt, hill_decrypt, hill_recover_key
+
+key = [[3, 3], [2, 5]]
+hill_encrypt("HELP", key)            # 'HIAT'
+hill_decrypt("HIAT", key)            # 'HELP'
+hill_recover_key("HELP", "HIAT", 2)  # [[3, 3], [2, 5]]
+```
+
+The key is a square matrix over `a=0 ... z=25` with a determinant coprime to 26.
+Non-letters are discarded and the last block is padded with `X`. The
+known-plaintext recovery needs at least `size**2` letters and an invertible
+plaintext block matrix.
+
+## Autokey and Beaufort
+
+```python
+from fermentanyl.classical import (
+    autokey_encrypt, autokey_decrypt, beaufort_encrypt, beaufort_decrypt,
+    beaufort_break,
+)
+
+autokey_encrypt("ATTACKATDAWN", "QUEENLY")   # 'QNXEPVYTWTWP'
+autokey_decrypt("QNXEPVYTWTWP", "QUEENLY")   # 'ATTACKATDAWN'
+
+ct = beaufort_encrypt("FORTIFICATION", "FORT")
+beaufort_decrypt(ct, "FORT")                 # 'FORTIFICATION'
+beaufort_break(ciphertext)[0]                # (key, plaintext, score)
+```
+
+Autokey extends the primer with the plaintext. Beaufort is reciprocal, so
+encryption and decryption are the same operation. `beaufort_break` mirrors
+`vigenere_break`: Index of Coincidence for the key length, column frequency
+analysis for the key, then full-text scoring.
+
+## Columnar transposition and ADFGVX
+
+```python
+from fermentanyl.classical import (
+    columnar_transposition_encrypt, columnar_transposition_decrypt,
+    adfgvx_encrypt, adfgvx_decrypt,
+)
+
+columnar_transposition_encrypt("HELLOWORLD", "KEY")   # 'EORHLODLWL'
+columnar_transposition_decrypt("EORHLODLWL", "KEY")   # 'HELLOWORLD'
+
+ct = adfgvx_encrypt("ATTACKATDAWN123", "WINE", "KEY")
+adfgvx_decrypt(ct, "WINE", "KEY")                     # 'ATTACKATDAWN123'
+```
+
+The transposition writes the text row-wise under the key and reads columns in
+alphabetical key order. Ragged final rows are handled without padding, so
+decryption restores the exact length. ADFGVX first substitutes each character
+through a 6x6 keyed square into two of the labels `A D F G V X`, then applies
+the same columnar transposition.

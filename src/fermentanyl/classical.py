@@ -9,14 +9,20 @@ import string
 from collections import Counter
 from urllib.parse import quote, unquote
 
+from .errors import AttackNotApplicable
 from .utils import english_score, from_hex, to_bytes
 
 __all__ = [
+    "adfgvx_decrypt",
+    "adfgvx_encrypt",
+    "adfgvx_square",
     "affine_bruteforce",
     "affine_decrypt",
     "affine_encrypt",
     "atbash",
     "auto_decode",
+    "autokey_decrypt",
+    "autokey_encrypt",
     "b16_decode",
     "b16_encode",
     "b32_decode",
@@ -25,11 +31,24 @@ __all__ = [
     "b64_encode",
     "bacon_decode",
     "bacon_encode",
+    "beaufort_break",
+    "beaufort_decrypt",
+    "beaufort_encrypt",
+    "bifid_decrypt",
+    "bifid_encrypt",
     "caesar_bruteforce",
     "caesar_decrypt",
     "caesar_encrypt",
+    "columnar_transposition_decrypt",
+    "columnar_transposition_encrypt",
+    "hill_decrypt",
+    "hill_encrypt",
+    "hill_recover_key",
     "playfair_decrypt",
     "playfair_encrypt",
+    "polybius_decode",
+    "polybius_encode",
+    "polybius_square",
     "rail_fence_bruteforce",
     "rail_fence_decrypt",
     "rail_fence_encrypt",
@@ -1079,6 +1098,652 @@ def bacon_decode(data: str | bytes, *, variant: str = "ab") -> str:
         value = int(cleaned[index : index + 5], 2)
         if value < 26:
             out.append(chr(65 + value))
+    return "".join(out)
+
+
+_POLYBIUS_5 = "ABCDEFGHIKLMNOPQRSTUVWXYZ"
+_POLYBIUS_6 = string.ascii_uppercase + string.digits
+_ADFGVX_LABELS = "ADFGVX"
+
+
+def _polybius_base(size: int) -> str:
+    if size == 5:
+        return _POLYBIUS_5
+    if size == 6:
+        return _POLYBIUS_6
+    raise ValueError("Polybius square size must be 5 or 6")
+
+
+def _polybius_normalize(text: str, size: int) -> str:
+    letters: list[str] = []
+    for ch in text.upper():
+        if size == 5 and ch == "J":
+            ch = "I"
+        if ch in _polybius_base(size):
+            letters.append(ch)
+    return "".join(letters)
+
+
+def polybius_square(key: str = "", *, size: int = 5) -> list[list[str]]:
+    """Build a keyed Polybius square.
+
+    Args:
+        key: Optional keyword used to permute the square.
+        size: ``5`` for the classic A-Z square (``J`` merged with ``I``) or
+            ``6`` for the A-Z plus digits square used by ADFGVX.
+
+    Returns:
+        ``size`` rows of ``size`` characters.
+
+    Example:
+        >>> polybius_square()[0]
+        ['A', 'B', 'C', 'D', 'E']
+        >>> polybius_square("WINE")[0][:5]
+        ['W', 'I', 'N', 'E', 'A']
+    """
+    base = _polybius_base(size)
+    seen: set[str] = set()
+    letters: list[str] = []
+    for ch in key.upper():
+        if size == 5 and ch == "J":
+            ch = "I"
+        if ch in base and ch not in seen:
+            seen.add(ch)
+            letters.append(ch)
+    for ch in base:
+        if ch not in seen:
+            seen.add(ch)
+            letters.append(ch)
+    return [letters[index : index + size] for index in range(0, size * size, size)]
+
+
+def polybius_encode(
+    text: str,
+    *,
+    key: str = "",
+    size: int = 5,
+    separator: str = "",
+) -> str:
+    """Encode letters as Polybius row/column digits.
+
+    Non-alphabet characters are discarded.  With the default ``size=5`` the
+    square merges ``J`` into ``I``.
+
+    Example:
+        >>> polybius_encode("HELLO")
+        '2315313134'
+        >>> polybius_encode("HI", separator=" ")
+        '23 24'
+    """
+    square = polybius_square(key, size=size)
+    positions = {
+        square[row][column]: (row + 1, column + 1)
+        for row in range(size)
+        for column in range(size)
+    }
+    encoded: list[str] = []
+    for ch in _polybius_normalize(text, size):
+        row, column = positions[ch]
+        encoded.append(f"{row}{column}")
+    return separator.join(encoded)
+
+
+def polybius_decode(
+    data: str | bytes,
+    *,
+    key: str = "",
+    size: int = 5,
+    separator: str = "",
+) -> str:
+    """Decode Polybius coordinate digits back to letters.
+
+    Example:
+        >>> polybius_decode("2315313134")
+        'HELLO'
+        >>> polybius_decode("23 24", separator=" ")
+        'HI'
+    """
+    text = data.decode("ascii") if isinstance(data, bytes) else data
+    if separator:
+        digits = "".join(text.split(separator)).replace(" ", "")
+    else:
+        digits = "".join(ch for ch in text if ch.strip())
+    valid = "".join(str(index) for index in range(1, size + 1))
+    digits = "".join(ch for ch in digits if ch in valid)
+    if len(digits) % 2:
+        raise ValueError("Polybius input must contain an even number of digits")
+    square = polybius_square(key, size=size)
+    out: list[str] = []
+    for index in range(0, len(digits), 2):
+        row = int(digits[index]) - 1
+        column = int(digits[index + 1]) - 1
+        if not (0 <= row < size and 0 <= column < size):
+            raise ValueError("Polybius coordinates are out of range")
+        out.append(square[row][column])
+    return "".join(out)
+
+
+def _hill_matrix(key: str | list[int] | list[list[int]]) -> list[list[int]]:
+    if isinstance(key, str):
+        raise TypeError("Hill key must be a matrix or a flat sequence of integers")
+    if key and isinstance(key[0], int):
+        flat = [int(value) for value in key]  # type: ignore[arg-type]
+        size = math.isqrt(len(flat))
+        if size * size != len(flat):
+            raise ValueError("a flat Hill key must have a square number of entries")
+        rows = [flat[index : index + size] for index in range(0, len(flat), size)]
+    else:
+        rows = [[int(value) for value in row] for row in key]  # type: ignore[arg-type]
+    if not rows or any(len(row) != len(rows) for row in rows):
+        raise ValueError("Hill key must be a non-empty square matrix")
+    return rows
+
+
+def _matrix_determinant(matrix: list[list[int]]) -> int:
+    size = len(matrix)
+    if size == 1:
+        return matrix[0][0]
+    if size == 2:
+        return matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
+    determinant = 0
+    for column in range(size):
+        minor = [row[:column] + row[column + 1 :] for row in matrix[1:]]
+        determinant += (-1) ** column * matrix[0][column] * _matrix_determinant(minor)
+    return determinant
+
+
+def _matrix_inverse_mod(matrix: list[list[int]], modulus: int) -> list[list[int]]:
+    size = len(matrix)
+    augmented = [
+        [value % modulus for value in row] + [1 if i == j else 0 for j in range(size)]
+        for i, row in enumerate(matrix)
+    ]
+    for column in range(size):
+        pivot = next(
+            (row for row in range(column, size) if augmented[row][column] % modulus),
+            None,
+        )
+        if pivot is None:
+            raise AttackNotApplicable("Hill key matrix is singular modulo 26")
+        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
+        inverse = pow(augmented[column][column], -1, modulus)
+        augmented[column] = [(value * inverse) % modulus for value in augmented[column]]
+        for row in range(size):
+            if row == column:
+                continue
+            factor = augmented[row][column] % modulus
+            if factor:
+                augmented[row] = [
+                    (left - factor * right) % modulus
+                    for left, right in zip(
+                        augmented[row], augmented[column], strict=True
+                    )
+                ]
+    return [row[size:] for row in augmented]
+
+
+def _hill_clean(text: str) -> str:
+    letters = [ch.upper() for ch in text if ch.isascii() and ch.isalpha()]
+    if not letters:
+        raise ValueError("text must contain at least one ASCII letter")
+    return "".join(letters)
+
+
+def _hill_blocks(letters: str, size: int, *, pad: bool) -> list[list[int]]:
+    if pad and len(letters) % size:
+        letters += "X" * (size - len(letters) % size)
+    blocks = [
+        [ord(ch) - 65 for ch in letters[index : index + size]]
+        for index in range(0, len(letters) - size + 1, size)
+    ]
+    if pad and not blocks:
+        raise ValueError("text is too short for the Hill block size")
+    return blocks
+
+
+def _hill_apply(matrix: list[list[int]], block: list[int]) -> list[int]:
+    return [
+        sum(value * letter for value, letter in zip(row, block, strict=True)) % 26
+        for row in matrix
+    ]
+
+
+def hill_encrypt(text: str, key: str | list[int] | list[list[int]]) -> str:
+    """Encrypt ``text`` with the Hill cipher over the 26-letter alphabet.
+
+    Non-letters are discarded, the remaining letters are uppercased and the
+    final block is padded with ``X``.  The key must be a square matrix whose
+    determinant is coprime to 26.
+
+    Example:
+        >>> hill_encrypt("HELP", [[3, 3], [2, 5]])
+        'HIAT'
+        >>> hill_decrypt("HIAT", [[3, 3], [2, 5]])
+        'HELP'
+    """
+    matrix = _hill_matrix(key)
+    size = len(matrix)
+    determinant = _matrix_determinant(matrix) % 26
+    if math.gcd(determinant, 26) != 1:
+        raise ValueError("Hill key determinant must be coprime to 26")
+    letters = _hill_clean(text)
+    blocks = _hill_blocks(letters, size, pad=True)
+    return "".join(
+        chr(value + 65) for block in blocks for value in _hill_apply(matrix, block)
+    )
+
+
+def hill_decrypt(ciphertext: str, key: str | list[int] | list[list[int]]) -> str:
+    """Decrypt a Hill ciphertext (padding is left in place).
+
+    Example:
+        >>> hill_decrypt("HIAT", [[3, 3], [2, 5]])
+        'HELP'
+    """
+    matrix = _hill_matrix(key)
+    size = len(matrix)
+    inverse = _matrix_inverse_mod(matrix, 26)
+    letters = _hill_clean(ciphertext)
+    blocks = _hill_blocks(letters, size, pad=False)
+    if len(letters) % size:
+        raise ValueError("Hill ciphertext length must be a multiple of the key size")
+    return "".join(
+        chr(value + 65) for block in blocks for value in _hill_apply(inverse, block)
+    )
+
+
+def hill_recover_key(
+    known_plaintext: str,
+    known_ciphertext: str,
+    size: int,
+) -> list[list[int]]:
+    """Recover a Hill matrix from a known-plaintext pair.
+
+    At least ``size * size`` letters of plaintext and ciphertext are required.
+    The recovered key is checked against every complete block before it is
+    returned.
+
+    Example:
+        >>> key = hill_recover_key("HELP", "HIAT", 2)
+        >>> key
+        [[3, 3], [2, 5]]
+        >>> hill_encrypt("HELP", key)
+        'HIAT'
+    """
+    if size < 1:
+        raise ValueError("Hill key size must be positive")
+    plain = _hill_clean(known_plaintext)
+    cipher = _hill_clean(known_ciphertext)
+    needed = size * size
+    if len(plain) < needed or len(cipher) < needed:
+        raise ValueError(f"need at least {needed} letters of known plaintext")
+    plain_blocks = _hill_blocks(plain, size, pad=False)[:size]
+    cipher_blocks = _hill_blocks(cipher, size, pad=False)[:size]
+    plain_matrix = [
+        [plain_blocks[column][row] for column in range(size)] for row in range(size)
+    ]
+    cipher_matrix = [
+        [cipher_blocks[column][row] for column in range(size)] for row in range(size)
+    ]
+    if math.gcd(_matrix_determinant(plain_matrix) % 26, 26) != 1:
+        raise AttackNotApplicable(
+            "the known-plaintext block matrix is singular modulo 26; "
+            "supply a different plaintext"
+        )
+    inverse = _matrix_inverse_mod(plain_matrix, 26)
+    key = [
+        [
+            sum(left * right for left, right in zip(row, column, strict=True)) % 26
+            for column in zip(*inverse, strict=True)
+        ]
+        for row in cipher_matrix
+    ]
+    plain_blocks = _hill_blocks(plain, size, pad=False)
+    cipher_blocks = _hill_blocks(cipher, size, pad=False)
+    for plain_block, cipher_block in zip(plain_blocks, cipher_blocks, strict=False):
+        if _hill_apply(key, plain_block) != cipher_block:
+            raise AttackNotApplicable(
+                "the recovered Hill key does not reproduce the data"
+            )
+    return key
+
+
+def _autokey_primer(key: str) -> list[int]:
+    return _vigenere_shifts(key)
+
+
+def autokey_encrypt(text: str, key: str) -> str:
+    """Encrypt with the Vigenere autokey cipher.
+
+    The primer ``key`` is followed by the plaintext itself as the keystream.
+    Non-letters are copied unchanged and do not advance the keystream.
+
+    Example:
+        >>> autokey_encrypt("ATTACKATDAWN", "QUEENLY")
+        'QNXEPVYTWTWP'
+        >>> autokey_decrypt("QNXEPVYTWTWP", "QUEENLY")
+        'ATTACKATDAWN'
+    """
+    primer = _autokey_primer(key)
+    out: list[str] = []
+    plain_shifts: list[int] = []
+    index = 0
+    for ch in text:
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            if index < len(primer):
+                shift = primer[index]
+            else:
+                shift = plain_shifts[index - len(primer)]
+            plain = ord(ch.lower()) - 97
+            plain_shifts.append(plain)
+            encrypted = (plain + shift) % 26
+            base = 97 if ch.islower() else 65
+            out.append(chr(base + encrypted))
+            index += 1
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def autokey_decrypt(text: str, key: str) -> str:
+    """Decrypt a Vigenere autokey ciphertext.
+
+    Example:
+        >>> autokey_decrypt("QNXEPVYTWTWP", "QUEENLY")
+        'ATTACKATDAWN'
+    """
+    primer = _autokey_primer(key)
+    out: list[str] = []
+    plain_shifts: list[int] = []
+    index = 0
+    for ch in text:
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            if index < len(primer):
+                shift = primer[index]
+            else:
+                shift = plain_shifts[index - len(primer)]
+            cipher = ord(ch.lower()) - 97
+            plain = (cipher - shift) % 26
+            plain_shifts.append(plain)
+            base = 97 if ch.islower() else 65
+            out.append(chr(base + plain))
+            index += 1
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def beaufort_encrypt(text: str, key: str) -> str:
+    """Encrypt with the Beaufort cipher ``C = K - P (mod 26)``.
+
+    The Beaufort cipher is reciprocal, so :func:`beaufort_decrypt` uses the same
+    arithmetic.  Case is preserved and non-letters do not advance the key.
+
+    Example:
+        >>> ciphertext = beaufort_encrypt("FORTIFICATION", "FORT")
+        >>> beaufort_decrypt(ciphertext, "FORT")
+        'FORTIFICATION'
+    """
+    shifts = _vigenere_shifts(key)
+    out: list[str] = []
+    index = 0
+    for ch in text:
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            plain = ord(ch.lower()) - 97
+            encrypted = (shifts[index % len(shifts)] - plain) % 26
+            base = 97 if ch.islower() else 65
+            out.append(chr(base + encrypted))
+            index += 1
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def beaufort_decrypt(text: str, key: str) -> str:
+    """Decrypt a Beaufort ciphertext (identical to :func:`beaufort_encrypt`)."""
+    return beaufort_encrypt(text, key)
+
+
+def beaufort_break(
+    ciphertext: str,
+    *,
+    min_key_len: int = 1,
+    max_key_len: int = 20,
+    top: int = 5,
+) -> list[tuple[str, str, float]]:
+    """Break a repeating-key Beaufort cipher with frequency analysis.
+
+    Returns:
+        ``(key, plaintext, score)`` tuples sorted by descending English score.
+
+    Example:
+        >>> message = "the quick brown fox jumps over the lazy dog near the river"
+        >>> ct = beaufort_encrypt(message, "wine")
+        >>> beaufort_break(ct)[0][0]
+        'wine'
+    """
+    letters = "".join(ch.lower() for ch in ciphertext if ch.isascii() and ch.isalpha())
+    if len(letters) < 4:
+        raise ValueError("ciphertext needs at least 4 letters for Beaufort analysis")
+    hi = min(max_key_len, max(1, len(letters) // 5))
+    lo = max(1, min(min_key_len, hi))
+
+    ranked: list[tuple[float, int]] = []
+    for klen in range(lo, hi + 1):
+        columns = [letters[index::klen] for index in range(klen)]
+        average = sum(_index_of_coincidence(column) for column in columns) / klen
+        ranked.append((abs(average - 0.0667), klen))
+    ranked.sort()
+
+    results: list[tuple[str, str, float]] = []
+    seen: set[str] = set()
+    for _, klen in ranked[: min(10, len(ranked))]:
+        key_chars: list[str] = []
+        for column_index in range(klen):
+            column = letters[column_index::klen]
+            best_shift = max(
+                range(26),
+                key=lambda shift: _letter_log_likelihood(
+                    "".join(chr((shift - (ord(ch) - 97)) % 26 + 97) for ch in column)
+                ),
+            )
+            key_chars.append(chr(97 + best_shift))
+        key_list = key_chars[:]
+        for _ in range(2):
+            changed = False
+            for position in range(klen):
+                best_ch = key_list[position]
+                best_score = english_score(
+                    beaufort_decrypt(ciphertext, "".join(key_list))
+                )
+                for code in range(97, 123):
+                    ch = chr(code)
+                    if ch == best_ch:
+                        continue
+                    key_list[position] = ch
+                    score = english_score(
+                        beaufort_decrypt(ciphertext, "".join(key_list))
+                    )
+                    if score > best_score:
+                        best_score = score
+                        best_ch = ch
+                        changed = True
+                key_list[position] = best_ch
+            if not changed:
+                break
+        key = _minimal_str_period("".join(key_list))
+        if key in seen:
+            continue
+        seen.add(key)
+        plain = beaufort_decrypt(ciphertext, key)
+        results.append((key, plain, english_score(plain)))
+    results.sort(key=lambda item: item[2], reverse=True)
+    return results[: max(1, top)]
+
+
+def _bifid_square(key: str = "") -> tuple[list[list[str]], dict[str, tuple[int, int]]]:
+    square = polybius_square(key)
+    positions = {
+        square[row][column]: (row, column) for row in range(5) for column in range(5)
+    }
+    return square, positions
+
+
+def bifid_encrypt(text: str, key: str = "") -> str:
+    """Encrypt ``text`` with the Bifid cipher.
+
+    The default 5x5 Polybius square merges ``J`` into ``I``.  Non-letters are
+    discarded.
+
+    Example:
+        >>> ciphertext = bifid_encrypt("DEFENDTHEEASTWALL", "WINE")
+        >>> bifid_decrypt(ciphertext, "WINE")
+        'DEFENDTHEEASTWALL'
+    """
+    square, positions = _bifid_square(key)
+    letters = _polybius_normalize(text, 5)
+    if not letters:
+        raise ValueError("text must contain at least one letter")
+    coordinates = [positions[ch] for ch in letters]
+    combined = [row for row, _ in coordinates] + [column for _, column in coordinates]
+    if len(combined) % 2:
+        combined.append(0)
+    return "".join(
+        square[combined[index]][combined[index + 1]]
+        for index in range(0, len(combined), 2)
+    )
+
+
+def bifid_decrypt(ciphertext: str, key: str = "") -> str:
+    """Decrypt a Bifid ciphertext.
+
+    Example:
+        >>> bifid_decrypt(bifid_encrypt("DEFENDTHEEASTWALL", "WINE"), "WINE")
+        'DEFENDTHEEASTWALL'
+    """
+    square, positions = _bifid_square(key)
+    letters = _polybius_normalize(ciphertext, 5)
+    if not letters:
+        raise ValueError("ciphertext must contain at least one letter")
+    coordinates = [positions[ch] for ch in letters]
+    combined = [value for pair in coordinates for value in pair]
+    half = len(combined) // 2
+    rows, columns = combined[:half], combined[half : half * 2]
+    return "".join(
+        square[row][column] for row, column in zip(rows, columns, strict=True)
+    )
+
+
+def _column_order(key: str) -> list[int]:
+    if not key:
+        raise ValueError("transposition key must not be empty")
+    return sorted(range(len(key)), key=lambda index: (key[index].upper(), index))
+
+
+def columnar_transposition_encrypt(text: str, key: str) -> str:
+    """Encrypt with a simple columnar transposition.
+
+    The text is written row-wise under ``key`` and read out column by column in
+    alphabetical key order.  Ragged final rows are handled without padding, so
+    decryption restores the exact input length.
+
+    Example:
+        >>> columnar_transposition_encrypt("HELLOWORLD", "KEY")
+        'EORHLODLWL'
+        >>> columnar_transposition_decrypt("EORHLODLWL", "KEY")
+        'HELLOWORLD'
+    """
+    if not text:
+        raise ValueError("text must not be empty")
+    columns = len(key)
+    order = _column_order(key)
+    rows = [text[index : index + columns] for index in range(0, len(text), columns)]
+    return "".join(
+        "".join(row[column] for row in rows if column < len(row)) for column in order
+    )
+
+
+def columnar_transposition_decrypt(ciphertext: str, key: str) -> str:
+    """Decrypt a columnar transposition ciphertext.
+
+    Example:
+        >>> columnar_transposition_decrypt("EORHLODLWL", "KEY")
+        'HELLOWORLD'
+    """
+    if not ciphertext:
+        raise ValueError("ciphertext must not be empty")
+    columns = len(key)
+    order = _column_order(key)
+    full_rows, remainder = divmod(len(ciphertext), columns)
+    lengths = [
+        full_rows + (1 if column < remainder else 0) for column in range(columns)
+    ]
+    pieces: list[list[str]] = [[] for _ in range(columns)]
+    offset = 0
+    for column in order:
+        count = lengths[column]
+        pieces[column] = list(ciphertext[offset : offset + count])
+        offset += count
+    out: list[str] = []
+    for row in range(full_rows + (1 if remainder else 0)):
+        out.extend(
+            pieces[column][row]
+            for column in range(columns)
+            if row < len(pieces[column])
+        )
+    return "".join(out)
+
+
+def adfgvx_square(key: str = "") -> list[list[str]]:
+    """Build the 6x6 ADFGVX square (letters and digits).
+
+    Example:
+        >>> adfgvx_square()[5][5]
+        '9'
+    """
+    return polybius_square(key, size=6)
+
+
+def adfgvx_encrypt(text: str, square_key: str, transposition_key: str) -> str:
+    """Encrypt with ADFGVX (Polybius substitution plus columnar transposition).
+
+    The plaintext is uppercased and restricted to ``A-Z`` and ``0-9``.  The
+    first key permutes the 6x6 square, the second drives the transposition.
+
+    Example:
+        >>> ct = adfgvx_encrypt("ATTACKATDAWN", "WINE", "KEY")
+        >>> adfgvx_decrypt(ct, "WINE", "KEY")
+        'ATTACKATDAWN'
+    """
+    square = adfgvx_square(square_key)
+    positions = {
+        square[row][column]: _ADFGVX_LABELS[row] + _ADFGVX_LABELS[column]
+        for row in range(6)
+        for column in range(6)
+    }
+    symbols = [positions[ch] for ch in text.upper() if ch in positions]
+    if not symbols:
+        raise ValueError("ADFGVX plaintext must contain A-Z or 0-9")
+    return columnar_transposition_encrypt("".join(symbols), transposition_key)
+
+
+def adfgvx_decrypt(ciphertext: str, square_key: str, transposition_key: str) -> str:
+    """Decrypt an ADFGVX ciphertext.
+
+    Example:
+        >>> adfgvx_decrypt(adfgvx_encrypt("HELLO123", "WINE", "KEY"), "WINE", "KEY")
+        'HELLO123'
+    """
+    labels = columnar_transposition_decrypt(ciphertext, transposition_key)
+    labels = "".join(ch.upper() for ch in labels if ch.upper() in _ADFGVX_LABELS)
+    if len(labels) % 2:
+        raise ValueError("ADFGVX ciphertext must contain an even number of labels")
+    square = adfgvx_square(square_key)
+    out: list[str] = []
+    for index in range(0, len(labels), 2):
+        row = _ADFGVX_LABELS.index(labels[index])
+        column = _ADFGVX_LABELS.index(labels[index + 1])
+        out.append(square[row][column])
     return "".join(out)
 
 

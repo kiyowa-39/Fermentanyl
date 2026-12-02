@@ -12,8 +12,12 @@ full function table and installation instructions.
 | [`dh`](dh.md) | Diffie-Hellman, ElGamal and small-subgroup attacks |
 | [`ecc`](ecc.md) | Curve arithmetic, ECDSA, Smart/MOV and model conversions |
 | [`lattice`](lattice.md) | LLL/BKZ/CVP, Coppersmith, HNP and biased-nonce ECDSA |
-| [`classical`](classical.md) | Caesar, Vigenere, substitution, affine, Playfair, encodings |
+| [`classical`](classical.md) | Caesar, Vigenere, autokey/Beaufort, Hill, Bifid, Polybius, ADFGVX, transposition, Playfair, encodings |
 | [`decoders`](decoders.md) | Base58/62/85/91, binary, octal, Morse, ROT47, compression, uuencode, ranking |
+| [`des`](des.md) | DES/3DES block helpers, weak keys, double-DES meet-in-the-middle |
+| [`lfsr`](lfsr.md) | Linear-feedback shift registers, Berlekamp-Massey, keystream prediction |
+| [`mitm`](mitm.md) | XOR key-split and subset-sum meet-in-the-middle searches |
+| [`secretsharing`](secretsharing.md) | Shamir threshold shares and XOR secret splitting |
 | [`hashes`](hashes.md) | Hash identification, length extension, CRC forging, cracking |
 | [`prng`](prng.md) | LCG, MT19937 (full and truncated), Java, glibc, xorshift128+, seed search |
 | [`bruteforce`](bruteforce.md) | Hashcat-style masks and rules, hashcat/john wrappers, JWT attacks |
