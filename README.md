@@ -6,9 +6,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A CTF-oriented crypto toolkit: RSA attacks, block-cipher oracles, elliptic-curve
-arithmetic, classical ciphers, hash length extension, PRNG recovery, encoding
-chains (Base58/62/85/91, compression, Morse and more), and a small
-auto-detection helper. May include grapes.
+arithmetic, classical ciphers, DES/3DES weaknesses, LFSR recovery, secret
+sharing, hash length extension, PRNG recovery, encoding chains (Base58/62/85/91,
+compression, Morse and more), and a small auto-detection helper. May include
+grapes.
 
 The API is callback-friendly, so a socket wrapper fits directly into the oracle
 attacks, and every attack verifies its result before returning it.
@@ -101,7 +102,19 @@ python -m pip install -e ".[dev]"
 ```python
 import hashlib
 
-from fermentanyl import aes, classical, dh, hashes, numtheory, prng, rsa, utils
+from fermentanyl import (
+    aes,
+    classical,
+    des,
+    dh,
+    hashes,
+    lfsr,
+    numtheory,
+    prng,
+    rsa,
+    secretsharing,
+    utils,
+)
 
 # Forgiving conversions
 n = utils.to_int("0xff00", encoding="hex")
@@ -151,6 +164,29 @@ assert prng.lcg_next(values, modulus=32) == 14
 p, g, x = 23, 5, 6
 c1, c2 = dh.elgamal_encrypt(7, pow(g, x, p), p, g, k=3)
 assert dh.elgamal_decrypt(c1, c2, x, p) == 7
+
+# Classical long tail: Hill, autokey, Beaufort, columnar/ADFGVX
+hill_key = [[3, 3], [2, 5]]
+assert classical.hill_decrypt(classical.hill_encrypt("HELP", hill_key), hill_key) == (
+    "HELP"
+)
+assert classical.autokey_decrypt(
+    classical.autokey_encrypt("ATTACKATDAWN", "QUEENLY"), "QUEENLY"
+) == "ATTACKATDAWN"
+
+# DES known-answer vector
+des_block = bytes.fromhex("0123456789abcdef")
+des_key = bytes.fromhex("133457799bbcdff1")
+assert des.des_encrypt_block(des_block, des_key).hex() == "85e813540f0ab405"
+
+# LFSR prediction from a leaked prefix
+bits = lfsr.lfsr_sequence([1, 0, 0, 1], [0, 1], 24)
+assert lfsr.lfsr_predict(bits, 8) == lfsr.lfsr_sequence([1, 0, 0, 1], [0, 1], 32)[24:]
+
+# Shamir shares and XOR splitting
+shares = secretsharing.shamir_split(42, 2, 4, prime=257, coefficients=[7])
+assert secretsharing.shamir_combine(shares[:2], 257) == 42
+assert secretsharing.xor_combine(secretsharing.xor_split(b"grapes", 3)) == b"grapes"
 ```
 
 ### Auto-detection
@@ -309,6 +345,8 @@ attacks remain out of scope:
 - **MOV without Sage.** `mov_attack` ships the SageMath script but needs a `sage`
   binary; it raises `MissingDependencyError` otherwise.
 - **factordb lookup.** The package makes no network requests.
+- **Full 2^56 DES brute force.** `double_des_mitm` and the 3DES helper take a
+  restricted candidate key set; specialised GPU cracking is left to hashcat.
 - **Multi-prime key generation.** `factor_with_private_exponent` factors a
   multi-prime modulus when `(n, e, d)` is known, but `generate_keypair` produces
   two-prime keys.
@@ -517,11 +555,64 @@ full docstring with types, arguments, return value, and an example.
 | `rail_fence_bruteforce` | `rail_fence_bruteforce(ciphertext, *, max_rails=10, top=5)` | `list[(rails:int, plaintext:str, score:float)]` |
 | `playfair_encrypt`, `playfair_decrypt` | `playfair_encrypt(text, key)` | `str`; `J` merges with `I` |
 | `bacon_encode`, `bacon_decode` | `bacon_encode(text, *, variant="ab")` | `str`; `variant` is `"ab"` or `"01"` |
+| `polybius_square` | `polybius_square(key="", *, size=5)` | `list[list[str]]`; 5x5 or 6x6 |
+| `polybius_encode`, `polybius_decode` | `polybius_encode(text, *, key="", size=5, separator="")` | coordinate `str` / letters |
+| `hill_encrypt`, `hill_decrypt` | `hill_encrypt(text, key)` | `str`; key is a square matrix over mod 26 |
+| `hill_recover_key` | `hill_recover_key(known_plaintext, known_ciphertext, size)` | known-plaintext key matrix |
+| `autokey_encrypt`, `autokey_decrypt` | `autokey_encrypt(text, key)` | `str`; primer key followed by plaintext |
+| `beaufort_encrypt`, `beaufort_decrypt` | `beaufort_encrypt(text, key)` | `str`; reciprocal `C = K - P` |
+| `beaufort_break` | `beaufort_break(ciphertext, *, min_key_len=1, max_key_len=20, top=5)` | ranked `[(key, plaintext, score)]` |
+| `bifid_encrypt`, `bifid_decrypt` | `bifid_encrypt(text, key="")` | `str`; 5x5 Polybius square |
+| `columnar_transposition_encrypt`, `columnar_transposition_decrypt` | `columnar_transposition_encrypt(text, key)` | `str`; ragged final rows supported |
+| `adfgvx_square` | `adfgvx_square(key="")` | 6x6 `list[list[str]]` |
+| `adfgvx_encrypt`, `adfgvx_decrypt` | `adfgvx_encrypt(text, square_key, transposition_key)` | `str` |
 | `b64_encode`, `b64_decode` | `b64_encode(data, *, urlsafe=False)` | `str` / `bytes` |
 | `b32_encode`, `b32_decode` | `b32_encode(data)` | `str` / `bytes` |
 | `b16_encode`, `b16_decode` | `b16_encode(data)` | hex `str` / `bytes` |
 | `url_encode`, `url_decode` | `url_encode(data, *, safe="")` | `str` |
 | `auto_decode` | `auto_decode(data, *, max_depth=10)` | `(decoded:bytes, steps:list[str])` |
+
+### `fermentanyl.des`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `des_encrypt_block`, `des_decrypt_block` | `des_encrypt_block(block, key)` | 8-byte `bytes` |
+| `des_ecb_encrypt`, `des_ecb_decrypt` | `des_ecb_encrypt(plaintext, key, *, pad=True)` | `bytes`; PKCS#7 padded by default |
+| `des_key_parity` | `des_key_parity(key)` | `bytes` with odd-parity key bytes |
+| `des_is_weak_key`, `des_is_semiweak_key` | `des_is_weak_key(key)` | `bool` |
+| `DES_WEAK_KEYS`, `DES_SEMIWEAK_KEYS` | constants | four weak / twelve semi-weak keys |
+| `des3_encrypt_block`, `des3_decrypt_block` | `des3_encrypt_block(block, key)` | 8-byte `bytes`; EDE mode |
+| `des3_key_components` | `des3_key_components(key)` | two or three 8-byte components |
+| `des3_effective_key` | `des3_effective_key(key)` | `K1 || K2 || K3` schedule actually used |
+| `des3_is_degenerate` | `des3_is_degenerate(key)` | `bool`; all components equal |
+| `des3_effective_bits` | `des3_effective_bits(key)` | `56`, `112` or `168` |
+| `double_des_mitm` | `double_des_mitm(plaintext, ciphertext, keys)` | verified `(k1, k2)` |
+| `triple_des_mitm_known_middle` | `triple_des_mitm_known_middle(plaintext, ciphertext, keys, *, middle_key)` | `(k1, k3)` |
+
+### `fermentanyl.lfsr`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `lfsr_step` | `lfsr_step(state, taps)` | `(new_state, output_bit)` |
+| `lfsr_sequence` | `lfsr_sequence(seed, taps, length)` | `list[int]` output bits |
+| `berlekamp_massey` | `berlekamp_massey(bits)` | `(connection_polynomial, linear_complexity)` |
+| `lfsr_predict` | `lfsr_predict(bits, count, *, strict=True)` | next `count` bits |
+
+### `fermentanyl.mitm`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `meet_in_the_middle_xor` | `meet_in_the_middle_xor(target, left_candidates, right_candidates)` | `(left, right)` or `None` |
+| `subset_sum_mitm` | `subset_sum_mitm(values, target, *, max_subsets=2**22)` | sorted indices or `None` |
+
+### `fermentanyl.secretsharing`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `shamir_split` | `shamir_split(secret, threshold, shares, *, prime=None, coefficients=None)` | `list[(x, y)]` |
+| `shamir_combine` | `shamir_combine(shares, prime, *, threshold=None)` | secret `int` |
+| `xor_split` | `xor_split(secret, shares)` | `list[bytes]` |
+| `xor_combine` | `xor_combine(shares)` | `bytes` |
 
 ### `fermentanyl.decoders`
 
