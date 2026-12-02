@@ -100,6 +100,12 @@ def test_run_with_timeout_accepts_an_explicit_context():
     assert run_with_timeout(pow, 2, 10, 1000, timeout=60, mp_context=context) == 24
 
 
+def test_run_with_timeout_leaves_no_child_processes():
+    context = multiprocessing.get_context("spawn")
+    run_with_timeout(pow, 2, 10, 1000, timeout=60, mp_context=context)
+    assert multiprocessing.active_children() == []
+
+
 def test_run_with_timeout_kills_an_attack_that_outlives_it():
     started = time.monotonic()
     with pytest.raises(AttackTimeout, match="exceeded"):

@@ -319,9 +319,11 @@ def run_with_timeout(
                 raise _pickle_hint(exc, func) from exc
             raise
     finally:
-        # A killed pool may already be gone; never mask the original error.
+        # Wait for the workers to exit so a spawned child cannot outlive the
+        # interpreter and stall process shutdown.  Timeout paths terminate the
+        # workers first, so this join is immediate.
         with contextlib.suppress(Exception):
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 def map_parallel(
@@ -379,9 +381,11 @@ def map_parallel(
                 raise _pickle_hint(exc, func) from exc
             raise
     finally:
-        # A killed pool may already be gone; never mask the original error.
+        # Wait for the workers to exit so a spawned child cannot outlive the
+        # interpreter and stall process shutdown.  Timeout paths terminate the
+        # workers first, so this join is immediate.
         with contextlib.suppress(Exception):
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 def sage_available(*, binary: str = "sage") -> bool:
