@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import pickle
 import subprocess
@@ -92,6 +93,17 @@ def test_missing_backend_is_reported_without_importing(monkeypatch):
 
 def test_run_with_timeout_returns_the_value():
     assert run_with_timeout(pow, 2, 10, 1000, timeout=60) == 24
+
+
+def test_run_with_timeout_accepts_an_explicit_context():
+    context = multiprocessing.get_context("spawn")
+    assert run_with_timeout(pow, 2, 10, 1000, timeout=60, mp_context=context) == 24
+
+
+def test_run_with_timeout_leaves_no_child_processes():
+    context = multiprocessing.get_context("spawn")
+    run_with_timeout(pow, 2, 10, 1000, timeout=60, mp_context=context)
+    assert multiprocessing.active_children() == []
 
 
 def test_run_with_timeout_kills_an_attack_that_outlives_it():

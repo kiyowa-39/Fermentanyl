@@ -28,6 +28,7 @@ full function table and installation instructions.
 | [`registry`](registry.md) | Attack catalogue: categories, inputs, cost, oracle and dependency flags |
 | [`results`](results.md) | Attempt records, confidence, per-attack and global time budgets |
 | [`backends`](backends.md) | Optional accelerators, process-based timeouts, SageMath subprocess |
+| [`corpus`](corpus.md) | Regression corpus of CTF-style challenges, runner and `ferm corpus` |
 
 ## General conventions
 
@@ -45,6 +46,10 @@ full function table and installation instructions.
 
 ## Project
 
+- [Which attack applies?](attacks.md): a triage map from challenge shape to API
+- [Regression corpus](corpus.md): the 31-case `ferm corpus` suite
+- [Benchmarks](benchmarks.md): non-gating timing scripts
+- [Docker](docker.md): build and run the `ferm` image
 - [Installation and quickstart](../README.md)
 - [Changelog](../CHANGELOG.md)
 - [Releasing](releasing.md)

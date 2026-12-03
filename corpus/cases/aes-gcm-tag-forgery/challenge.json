@@ -1,0 +1,17 @@
+{
+  "known": "known-plaintext-under-the-reused",
+  "records": [
+    {
+      "aad": "hdr",
+      "ciphertext": "871003b4aa2fc6ea70d0da3d4e665934",
+      "tag": "bd6eafbc5a3727d33cb92dd40230cf20"
+    },
+    {
+      "aad": "hdr",
+      "ciphertext": "ad3f2d828543f7c750f8f5086a5f6c5811a4b7bfe7b6765911a5700ef1f26529",
+      "tag": "4f2fcbaa1389cbb8cdd9fbf2d8109fda"
+    }
+  ],
+  "target_aad": "target",
+  "target_ciphertext": "a03d23929009e4c66ef7f40e6842470105ad8ca8f0ee71542be9761fe5e26b30"
+}

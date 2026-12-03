@@ -48,6 +48,7 @@ import fermentanyl as ferm
 - [Quickstart](#quickstart)
 - [Auto-detection](#auto-detection)
 - [Command line](#command-line)
+- [Regression corpus](#regression-corpus)
 - [Callback-driven attacks](#callback-driven-attacks)
 - [Failure behavior](#failure-behavior)
 - [Scope and limitations](#scope-and-limitations)
@@ -228,6 +229,8 @@ ferm prng java 1019800440 3683314421 --json
 ferm prng python outputs.txt --search-seed --max-seed 1000000 --jobs 4
 ferm crack 7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451 --mask "?d"
 ferm jwt eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.c2ln --wordlist secrets.txt
+ferm corpus --list
+ferm corpus --filter rsa
 ```
 
 `ferm rsa` runs matching registry attacks cheapest-first, verifies their results
@@ -245,6 +248,44 @@ extract_rsa("n = 0x0ca1\ne = 65537")
 extract_file("output.txt")["kind"]
 find_flags("the answer is CTF{grapes}")
 ```
+
+## Regression corpus
+
+`corpus/` is a deterministic suite of 31 small CTF-style challenges covering
+RSA, AES, classical ciphers, encodings, hashes, PRNGs, ECC, LFSR, secret sharing,
+XOR, JWT, DES and Diffie-Hellman. Each case ships its input files and a
+`solve.py` that uses the public API to recover the expected flag. The fixtures
+are generated recreations inspired by public challenge families; no third-party
+challenge files are copied. Cases that need an optional extra declare it in
+`requires`, so they skip cleanly on a base install; the strict CI job installs
+the full extra set and treats a skip as a failure.
+
+```bash
+ferm corpus                 # run everything
+ferm corpus --list          # show ids, categories and difficulty
+ferm corpus --filter aes    # run one category
+ferm corpus --strict        # fail when an optional-dependency case is skipped
+ferm corpus --json
+```
+
+The same runner is importable:
+
+```python
+from fermentanyl import corpus
+
+result = corpus.run_corpus()
+assert result.ok
+print(result.passed, result.failed, result.skipped)
+```
+
+`corpus.run_case` runs each solver in a worker process with a per-case timeout, so
+a stuck attack cannot hang the suite. Set `FERMENTANYL_CORPUS` or pass `--path` to
+run a different corpus. See [`docs/corpus.md`](docs/corpus.md) for the manifest
+format and how to add a case.
+
+`benchmarks/attacks.py` measures the attack hot paths (non-gating), and the
+[`Dockerfile`](Dockerfile) runs `ferm` from a slim non-root image. The
+[attack triage guide](docs/attacks.md) maps challenge shapes to functions.
 
 ## Callback-driven attacks
 
@@ -759,6 +800,19 @@ full docstring with types, arguments, return value, and an example.
 | `sage_available` | `sage_available(*, binary="sage")` | `bool` |
 | `run_sage` | `run_sage(script, *, timeout, params=(), binary="sage")` | stdout `str`; parameters travel as argv, never as code |
 
+### `fermentanyl.corpus`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `Case` | `Case(id, title, category, difficulty, expected, path, description="", inspired_by="", solver="solve.py", timeout=30.0, requires=())` | one corpus case with `.available`, `.missing_deps`, `.as_dict()` |
+| `CaseResult` | `CaseResult(id, title, category, status, expected, value=None, elapsed=0.0, failure=None)` | per-case outcome with `.passed` / `.skipped` |
+| `CorpusResult` | `CorpusResult(results, elapsed=0.0)` | aggregate with `.passed`, `.failed`, `.skipped`, `.ok`, `.strict_ok` |
+| `default_corpus_dir` | `default_corpus_dir()` | `Path` to the checkout corpus or `FERMENTANYL_CORPUS` |
+| `load_cases` | `load_cases(root=None)` | validated `list[Case]` from `manifest.json` |
+| `filter_cases` | `filter_cases(cases, pattern)` | cases matching a case-insensitive substring |
+| `run_case` | `run_case(case, *, timeout=None)` | `CaseResult` from a worker process |
+| `run_corpus` | `run_corpus(*, root=None, pattern=None, timeout=None)` | `CorpusResult` |
+
 ### Errors
 
 | Exception | Meaning |
@@ -772,7 +826,10 @@ full docstring with types, arguments, return value, and an example.
 ## Documentation
 
 Per-module usage notes live in [`docs/`](docs/index.md). The docs cover the
-intended workflow, callback signatures, and failure modes.
+intended workflow, callback signatures, and failure modes. Start with the
+[attack triage guide](docs/attacks.md) when you are not sure which function
+applies; the [corpus](docs/corpus.md), [benchmarks](docs/benchmarks.md) and
+[Docker](docs/docker.md) pages cover the tooling.
 
 ## Credits and prior art
 
@@ -805,6 +862,8 @@ ruff check src tests
 ruff format --check src tests
 pytest
 pytest --doctest-modules src/fermentanyl
+ferm corpus
+python benchmarks/attacks.py --smoke
 python -m build
 twine check dist/*
 ```

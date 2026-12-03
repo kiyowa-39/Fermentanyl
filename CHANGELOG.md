@@ -47,7 +47,8 @@ All notable changes to this project are documented here. The format is based on
 - Registry entries and known-answer tests for the new PRNG and brute-force
   attacks.
 - `fermentanyl.lattice`: `lll_reduce`, `bkz_reduce`, `cvp_closest_vector`,
-  `coppersmith`, `hidden_number_problem` and `ecdsa_biased_nonce` (fpylll).
+  `coppersmith`, `hidden_number_problem` and `ecdsa_biased_nonce` (fpylll; the
+  `lattice` extra also installs cysignals, which fpylll omits from its metadata).
 - RSA additions: `known_phi`, `known_private_crt_exponent`,
   `factor_with_known_bits` (Coppersmith), `small_e_signature_forgery`,
   `pollard_rho`, `ecm_factor` (python-flint), `roca_detect`, `rabin_encrypt`,
@@ -60,6 +61,22 @@ All notable changes to this project are documented here. The format is based on
   `many_time_pad_crib_drag`, `cbc_mac` and `cbc_mac_length_extension`.
 - `flint` (`python-flint`) and `gcm` (`galois`) optional extras, with a CI matrix
   that installs each extra independently.
+- `fermentanyl.corpus`: a deterministic 31-case regression suite of CTF-style
+  challenges under `corpus/`, with a manifest loader, per-case worker-process
+  timeouts, skip-on-missing-extra handling and the `ferm corpus` subcommand.
+  The suite now includes ROCA fingerprint triage and residue Coppersmith,
+  Boneh-Durfee, ECM factorisation, GCM tag forgery and xorshift128+ recovery;
+  cases that need
+  fpylll, python-flint, galois or z3 declare it in `requires`, and the
+  full-extra CI job runs them with `--strict`.
+  `scripts/build_corpus.py` regenerates the fixtures.
+- `docs/attacks.md`: a "which attack applies?" triage map from challenge shape
+  to module function, plus `docs/corpus.md`, `docs/benchmarks.md` and
+  `docs/docker.md`.
+- `benchmarks/attacks.py`: non-gating microbenchmarks for the RSA, AES,
+  classical, decoder, hash, LFSR, PRNG, ECC and DES hot paths.
+- A `Dockerfile` (Python 3.12-slim, non-root, `FERMENTANYL_EXTRAS` build arg,
+  `ferm` entrypoint) and `.dockerignore`.
 
 ### Changed
 
@@ -75,6 +92,10 @@ All notable changes to this project are documented here. The format is based on
 - `scripts/release.py` now runs the gate first, then bumps the version, then
   builds and checks the bumped artifacts; stale `dist/` files are removed
   before building.
+- `ferm corpus` treats a `requires` module that is installed but fails to
+  import (for example `fpylll` without `cysignals`) as missing instead of
+  failing the case, and the native all-extras CI job installs every extra from
+  `pyproject.toml` rather than a hand-picked subset.
 
 ## [0.2.0] - 2026-11-30
 

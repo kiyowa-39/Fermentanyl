@@ -52,8 +52,8 @@ dependencies = [
 # gmpy2 is not required: numtheory falls back to pure Python when it is absent.
 fast = ["gmpy2>=2.1"]
 # Boneh-Durfee, Coppersmith and hidden-number attacks need an LLL implementation.
-# We do not ship a hand-written LLL.
-lattice = ["fpylll>=0.6"]
+# fpylll does not declare its cysignals runtime dependency, so install it here.
+lattice = ["fpylll>=0.6", "cysignals>=1.11"]
 # z3-backed state recovery for partial PRNG outputs.
 symbolic = ["z3-solver>=4.12"]
 # ECM factorisation and the Coppersmith fallback helper use python-flint.

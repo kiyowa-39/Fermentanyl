@@ -1,0 +1,8 @@
+{
+  "append": "&admin=1",
+  "digest": "6d20a0d05495d0f250dd7d7d507c8c72bd17eac94bd8df19c7d6f465b2e35fd1",
+  "flag": "flag{length_extension_forges_admin}",
+  "message": "user=guest",
+  "secret": "pepper",
+  "secret_length": 6
+}

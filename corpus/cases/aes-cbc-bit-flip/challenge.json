@@ -1,0 +1,8 @@
+{
+  "ciphertext": "1fa56a64a552762c15032e2d33e1b95a9e5ec0bc448e7cd9732d625ce0b5024c5bec30d2caf278d9edad072bb1205584",
+  "flag": "flag{cbc_bit_flip_changes_roles}",
+  "iv": "696e697469616c2d766563746f722d31",
+  "key": "626974666c69702d6b65792d31323334",
+  "known": "admin=0",
+  "target": "admin=1"
+}

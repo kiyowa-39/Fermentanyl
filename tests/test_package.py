@@ -69,6 +69,7 @@ def test_top_level_exports_resolve():
         "bruteforce",
         "classical",
         "cli",
+        "corpus",
         "decoders",
         "des",
         "dh",

@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bruteforce, prng
+from . import __version__, bruteforce, corpus, prng
 from .backends import map_parallel, run_with_timeout
 from .errors import (
     AttackNotApplicable,
@@ -632,6 +632,42 @@ def _cmd_jwt(args: argparse.Namespace) -> int:
     return 0 if result is not None else 1
 
 
+def _cmd_corpus(args: argparse.Namespace) -> int:
+    cases = corpus.filter_cases(corpus.load_cases(args.path), args.filter)
+    if args.list:
+        if args.json:
+            print(
+                json.dumps([case.as_dict() for case in cases], indent=2, sort_keys=True)
+            )
+        else:
+            for case in cases:
+                print(
+                    f"{case.id:<32} {case.category:<12} {case.difficulty:<7} "
+                    f"{case.title}"
+                )
+        return 0 if cases else 1
+
+    result = corpus.run_corpus(
+        root=args.path, pattern=args.filter, timeout=args.timeout
+    )
+    if args.json:
+        print(json.dumps(result.as_dict(), indent=2, sort_keys=True))
+    else:
+        for item in result.results:
+            marker = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIP"}[
+                item.status
+            ]
+            line = f"{marker} {item.id:<32} {item.elapsed:6.2f}s"
+            if item.failure:
+                line += f"  {item.failure}"
+            print(line)
+        print(
+            f"\n{result.passed} passed, {result.failed} failed, "
+            f"{result.skipped} skipped in {result.elapsed:.2f}s"
+        )
+    return 0 if (result.strict_ok if args.strict else result.ok) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``ferm`` argument parser.
 
@@ -840,6 +876,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     jwt_parser.add_argument("--json", action="store_true", help="emit JSON")
     jwt_parser.set_defaults(handler=_cmd_jwt)
+
+    corpus_parser = subparsers.add_parser(
+        "corpus", help="run the bundled CTF-style regression corpus"
+    )
+    corpus_parser.add_argument(
+        "--path",
+        type=Path,
+        default=None,
+        help="corpus directory (default: the repository corpus/)",
+    )
+    corpus_parser.add_argument(
+        "--filter", default=None, help="only cases matching this text"
+    )
+    corpus_parser.add_argument(
+        "--list", action="store_true", help="list matching cases without running them"
+    )
+    corpus_parser.add_argument(
+        "--strict", action="store_true", help="treat skipped cases as failures"
+    )
+    corpus_parser.add_argument(
+        "--timeout", type=float, default=None, help="per-case timeout in seconds"
+    )
+    corpus_parser.add_argument("--json", action="store_true", help="emit JSON")
+    corpus_parser.set_defaults(handler=_cmd_corpus)
 
     return parser
 

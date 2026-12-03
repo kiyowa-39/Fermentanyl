@@ -270,6 +270,7 @@ def run_with_timeout(
     /,
     *args: Any,
     timeout: float,
+    mp_context: Any = None,
     **kwargs: Any,
 ) -> Any:
     """Run ``func(*args, **kwargs)`` in a worker process with a hard timeout.
@@ -281,6 +282,10 @@ def run_with_timeout(
         func: Module-level callable to run.
         *args: Positional arguments; must be picklable.
         timeout: Seconds allowed before the worker is killed.
+        mp_context: Optional ``multiprocessing`` context.  Pass
+            ``multiprocessing.get_context("spawn")`` when the caller is a
+            long-lived process that creates many short pools; forking a
+            multithreaded parent can deadlock the worker.
         **kwargs: Keyword arguments; must be picklable.
 
     Returns:
@@ -299,7 +304,7 @@ def run_with_timeout(
         raise TypeError(f"func must be callable, got {type(func).__name__}")
     timeout = _check_timeout(timeout)
     _check_picklable(func, args, kwargs)
-    pool = ProcessPoolExecutor(max_workers=1)
+    pool = ProcessPoolExecutor(max_workers=1, mp_context=mp_context)
     try:
         future = pool.submit(func, *args, **kwargs)
         try:
@@ -314,9 +319,11 @@ def run_with_timeout(
                 raise _pickle_hint(exc, func) from exc
             raise
     finally:
-        # A killed pool may already be gone; never mask the original error.
+        # Wait for the workers to exit so a spawned child cannot outlive the
+        # interpreter and stall process shutdown.  Timeout paths terminate the
+        # workers first, so this join is immediate.
         with contextlib.suppress(Exception):
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 def map_parallel(
@@ -374,9 +381,11 @@ def map_parallel(
                 raise _pickle_hint(exc, func) from exc
             raise
     finally:
-        # A killed pool may already be gone; never mask the original error.
+        # Wait for the workers to exit so a spawned child cannot outlive the
+        # interpreter and stall process shutdown.  Timeout paths terminate the
+        # workers first, so this join is immediate.
         with contextlib.suppress(Exception):
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 def sage_available(*, binary: str = "sage") -> bool:

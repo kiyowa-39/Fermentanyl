@@ -28,11 +28,17 @@ jobs:
         run: ruff format --check src tests scripts
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,6 +51,54 @@ jobs:
         run: pytest
       - name: Run doctests
         run: pytest --doctest-modules src/fermentanyl
+      - name: Run the regression corpus
+        run: ferm corpus
+
+  corpus:
+    name: corpus (${{ matrix.spec }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - spec: "dev"
+            strict: ""
+          - spec: "dev,fast,flint,symbolic,gcm,lattice"
+            strict: "--strict"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package with ${{ matrix.spec }}
+        run: python -m pip install -e ".[${{ matrix.spec }}]"
+      - name: Run the regression corpus
+        run: ferm corpus ${{ matrix.strict }}
+      - name: Run the corpus tests
+        run: pytest tests/test_corpus.py -q
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package
+        run: python -m pip install -e ".[dev]"
+      - name: Benchmark smoke pass
+        run: python benchmarks/attacks.py --smoke
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t fermentanyl .
+      - name: Run the corpus inside the image
+        run: docker run --rm fermentanyl corpus
 
   test-optional:
     name: optional extras (${{ matrix.spec }})
@@ -65,6 +119,8 @@ jobs:
         run: pytest
       - name: Run doctests
         run: pytest --doctest-modules src/fermentanyl
+      - name: Run the regression corpus
+        run: ferm corpus
 
   native:
     name: native build (${{ matrix.os }})
@@ -105,8 +161,8 @@ jobs:
           python-version: "3.12"
       - name: Install build tools and extras
         run: |
-          python -m pip install build pytest pycryptodome sympy
-          python -m pip install gmpy2 fpylll z3-solver
+          python -m pip install build pytest
+          python -m pip install -e ".[fast,lattice,symbolic,flint,gcm]"
       - name: Build the native wheel
         run: python scripts/build_native.py
       - name: Install the native wheel
