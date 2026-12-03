@@ -843,6 +843,9 @@ full docstring with types, arguments, return value, and an example.
 
 ### Errors
 
+The full hierarchy and conventions are documented in
+[`docs/errors.md`](docs/errors.md).
+
 | Exception | Meaning |
 | --- | --- |
 | `FermentanylError` | Base class for library-specific errors |
