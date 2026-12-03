@@ -1,9 +1,11 @@
-"""Command-line entry point: ``ferm solve`` and ``ferm rsa``.
+"""Command-line entry point: ``ferm <command>`` and ``ferm help``.
 
 The CLI is a thin layer over :mod:`fermentanyl.solve`, the attack registry and
 the process-based timeout helpers.  It is intentionally usable from scripts:
 ``--json`` emits machine-readable output and the exit status is ``0`` only when
-something was recovered.
+something was recovered.  Help is available through ``ferm help``,
+``ferm help <command>`` and ``ferm help flags``; every long flag also accepts
+any unambiguous prefix such as ``--v`` for ``--verbose``.
 
 Example:
     >>> main(["rsa", "--n", "1009", "--n", "1013"])  # doctest: +SKIP
@@ -13,15 +15,20 @@ Example:
 from __future__ import annotations
 
 import argparse
+import difflib
+import itertools
 import json
 import re
+import shutil
 import sys
+import textwrap
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bruteforce, corpus, prng
+from . import __version__, api, bruteforce, corpus, prng
 from .backends import map_parallel, run_with_timeout
 from .errors import (
     AttackNotApplicable,
@@ -30,11 +37,12 @@ from .errors import (
     MissingDependencyError,
 )
 from .extract import extract, extract_rsa
-from .registry import COSTS, Attack, find, get
+from .registry import COSTS, Attack, categories, find, get
+from .registry import attacks as registered_attacks
 from .results import STRONG, VERIFIED, AttackResult, Attempt, Budget
 from .solve import classify, solve
 
-__all__ = ["build_parser", "main", "run_attacks"]
+__all__ = ["GRAPE", "build_parser", "main", "render_help", "run_attacks"]
 
 _DETECTION_ORDER = (
     "visible flag",
@@ -46,6 +54,618 @@ _DETECTION_ORDER = (
     "classical cipher",
     "text or raw bytes",
 )
+
+GRAPE = "🍇"
+"""The only emoji the command-line front end prints."""
+
+_COMMAND_ORDER = (
+    "solve",
+    "rsa",
+    "prng",
+    "crack",
+    "jwt",
+    "corpus",
+    "call",
+    "functions",
+    "help",
+)
+_COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
+    "solve": ("s",),
+    "rsa": ("r",),
+    "prng": ("p",),
+    "crack": ("c",),
+    "jwt": ("j",),
+    "corpus": ("co",),
+    "call": ("x", "invoke"),
+    "functions": ("fn", "f", "api"),
+    "help": ("h",),
+}
+_ALIAS_TO_COMMAND = {
+    alias: command for command, aliases in _COMMAND_ALIASES.items() for alias in aliases
+}
+
+
+@dataclass(frozen=True)
+class _CommandInfo:
+    """Short help metadata for one subcommand."""
+
+    summary: str
+    examples: tuple[str, ...]
+
+
+_COMMAND_INFO: dict[str, _CommandInfo] = {
+    "solve": _CommandInfo(
+        "Identify and decode challenge data",
+        (
+            "ferm solve challenge.txt",
+            "ferm solve challenge.txt --json --explain",
+            "ferm solve - --no-classical",
+        ),
+    ),
+    "rsa": _CommandInfo(
+        "Run registered attacks against RSA values",
+        (
+            "ferm rsa --n 3233 --e 17 --c 2790",
+            "ferm rsa --n 3233 --json --explain",
+            "ferm rsa --n 3233 --jobs 4 --budget 30",
+        ),
+    ),
+    "prng": _CommandInfo(
+        "Recover a toy generator state or search its seed",
+        (
+            "ferm prng java 1019800440 3683314421 --json",
+            "ferm prng python outputs.txt --search-seed --max-seed 1000000",
+        ),
+    ),
+    "crack": _CommandInfo(
+        "Crack a digest with masks, rules, hashcat or john",
+        (
+            'ferm crack 7902699b... --mask "?d?d?d"',
+            "ferm crack 7902699b... --wordlist words.txt --rules u",
+            "ferm crack 7902699b... --hashcat",
+        ),
+    ),
+    "jwt": _CommandInfo(
+        "Crack a JWT secret or forge alg=none/confusion tokens",
+        (
+            'ferm jwt "$TOKEN" --wordlist secrets.txt',
+            'ferm jwt "$TOKEN" --forge-none',
+            'ferm jwt "$TOKEN" --public-key public.pem',
+        ),
+    ),
+    "corpus": _CommandInfo(
+        "Run the bundled CTF-style regression corpus",
+        (
+            "ferm corpus",
+            "ferm corpus --list",
+            "ferm corpus --filter rsa --strict",
+        ),
+    ),
+    "call": _CommandInfo(
+        "Call any public library function",
+        (
+            "ferm call numtheory.modinv --a 17 --m 3120",
+            "ferm call aes.cbc_encrypt --plaintext hello --key 00010203...",
+            "ferm call rsa.fermat_factor 1022117 --json",
+            "ferm call ecc.smart_attack --args-json @challenge.json",
+        ),
+    ),
+    "functions": _CommandInfo(
+        "List and search callable library functions",
+        (
+            "ferm functions",
+            "ferm functions rsa",
+            "ferm functions --module ecc --signatures",
+            "ferm functions --json",
+        ),
+    ),
+    "help": _CommandInfo(
+        "Show help for a command, topic or every flag",
+        (
+            "ferm help",
+            "ferm help rsa",
+            "ferm help flags",
+            "ferm help attacks",
+        ),
+    ),
+}
+
+_TOPICS: dict[str, str] = {
+    "flags": "Every flag, its short aliases and shortest unambiguous prefix",
+    "attacks": "Registered attacks by category, cost, inputs and optional dependency",
+    "examples": "Recipes for common challenge shapes",
+}
+
+_QUICK_START = (
+    "ferm solve challenge.txt",
+    "ferm rsa --n 3233 --e 17 --c 2790",
+    "ferm functions rsa",
+    "ferm call numtheory.modinv --a 17 --m 3120",
+    "ferm help flags",
+)
+
+
+def _terminal_width() -> int:
+    columns = shutil.get_terminal_size(fallback=(100, 24)).columns
+    return min(max(columns, 60), 120)
+
+
+def _canonical_command(name: str) -> str | None:
+    if name in _COMMAND_INFO:
+        return name
+    return _ALIAS_TO_COMMAND.get(name)
+
+
+def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction | None:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    return None
+
+
+def _command_parser(
+    parser: argparse.ArgumentParser, name: str
+) -> argparse.ArgumentParser | None:
+    canonical = _canonical_command(name)
+    if canonical is None:
+        return None
+    action = _subparsers(parser)
+    if action is None:
+        return None
+    return action.choices.get(canonical)
+
+
+def _command_name(parser: argparse.ArgumentParser) -> str | None:
+    parts = parser.prog.split()
+    if len(parts) < 2:
+        return None
+    return _canonical_command(parts[-1])
+
+
+def _command_names(parser: argparse.ArgumentParser) -> list[str]:
+    action = _subparsers(parser)
+    return list(action.choices) if action is not None else []
+
+
+def _help_hint(parser: argparse.ArgumentParser) -> str:
+    command = _command_name(parser)
+    return f"ferm help {command}" if command else "ferm help"
+
+
+def _long_options(parser: argparse.ArgumentParser) -> list[str]:
+    options: list[str] = []
+    for action in parser._actions:
+        options.extend(
+            option for option in action.option_strings if option.startswith("--")
+        )
+    return options
+
+
+def _shortest_prefix(parser: argparse.ArgumentParser, option: str) -> str | None:
+    """Return the shortest unambiguous long form of ``option``."""
+    if not option.startswith("--") or len(option) <= 2:
+        return None
+    known = _long_options(parser)
+    for end in range(3, len(option) + 1):
+        prefix = option[:end]
+        if prefix == option:
+            return option
+        if sum(candidate.startswith(prefix) for candidate in known) == 1:
+            return prefix
+    return option
+
+
+def _action_takes_value(action: argparse.Action) -> bool:
+    return not isinstance(action, argparse._SubParsersAction) and action.nargs != 0
+
+
+def _action_metavar(action: argparse.Action) -> str:
+    if not _action_takes_value(action):
+        return ""
+    metavar = action.metavar
+    if metavar is None and action.choices:
+        metavar = "{" + ",".join(str(choice) for choice in action.choices) + "}"
+    if metavar is None:
+        metavar = action.dest.upper().replace("_", "-")
+    if isinstance(metavar, tuple):
+        metavar = " ".join(metavar)
+    nargs = action.nargs
+    if nargs in (None, 1):
+        return f" {metavar}"
+    if nargs == "?":
+        return f" [{metavar}]"
+    if nargs in ("*", "+"):
+        return f" [{metavar} ...]"
+    if isinstance(nargs, int):
+        return " " + " ".join([metavar] * nargs)
+    return f" {metavar}"
+
+
+def _action_display(action: argparse.Action) -> str:
+    parts = list(action.option_strings)
+    if not parts:
+        return ""
+    value = _action_metavar(action)
+    if value:
+        parts[-1] += value
+    return ", ".join(parts)
+
+
+def _positional_display(action: argparse.Action) -> str:
+    metavar = action.metavar or action.dest.upper().replace("_", "-")
+    if action.nargs in ("*", "+", argparse.REMAINDER):
+        return f"{metavar} ..."
+    if action.nargs == "?":
+        return f"[{metavar}]"
+    return str(metavar)
+
+
+def _flag_label(parser: argparse.ArgumentParser, action: argparse.Action) -> str:
+    label = _action_display(action)
+    longs = [option for option in action.option_strings if option.startswith("--")]
+    if longs:
+        prefix = _shortest_prefix(parser, longs[0])
+        if prefix and prefix not in action.option_strings:
+            label += f"  ({prefix})"
+    return label
+
+
+def _option_rows(
+    parser: argparse.ArgumentParser, *, include_help: bool = True
+) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for action in parser._actions:
+        if not action.option_strings or isinstance(action, argparse._SubParsersAction):
+            continue
+        if not include_help and isinstance(action, argparse._HelpAction):
+            continue
+        if action.help is argparse.SUPPRESS:
+            continue
+        rows.append((_flag_label(parser, action), action.help or ""))
+    return rows
+
+
+def _positional_rows(parser: argparse.ArgumentParser) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for action in parser._actions:
+        if action.option_strings or isinstance(action, argparse._SubParsersAction):
+            continue
+        if action.help is argparse.SUPPRESS:
+            continue
+        rows.append((_positional_display(action), action.help or ""))
+    return rows
+
+
+def _format_rows(rows: Sequence[tuple[str, str]], width: int) -> str:
+    if not rows:
+        return "  (none)"
+    left_width = min(max(len(left) for left, _ in rows), max(24, width // 2))
+    lines: list[str] = []
+    for left, right in rows:
+        if len(left) > left_width:
+            lines.append(f"  {left}")
+            prefix = " " * (left_width + 4)
+        else:
+            prefix = f"  {left:<{left_width}}  "
+        available = max(20, width - len(prefix))
+        wrapped = textwrap.wrap(right, width=available) or [""]
+        lines.append(prefix + wrapped[0])
+        lines.extend(" " * len(prefix) + extra for extra in wrapped[1:])
+    return "\n".join(lines)
+
+
+def _usage_chunks(parser: argparse.ArgumentParser) -> list[str]:
+    chunks = [parser.prog]
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            chunks.append(f"{action.metavar or '<command>'} ...")
+            continue
+        if action.option_strings:
+            option = action.option_strings[0]
+            chunk = f"{option}{_action_metavar(action)}"
+            chunks.append(chunk if action.required else f"[{chunk}]")
+        elif action.nargs == argparse.REMAINDER:
+            chunks.append(f"[{_positional_display(action)}]")
+        else:
+            chunks.append(_positional_display(action))
+    return chunks
+
+
+def _usage(parser: argparse.ArgumentParser, width: int) -> str:
+    chunks = _usage_chunks(parser)
+    lines = ["  " + chunks[0]]
+    for chunk in chunks[1:]:
+        candidate = f"{lines[-1]} {chunk}"
+        if len(candidate) <= width:
+            lines[-1] = candidate
+        else:
+            lines.append("    " + chunk)
+    return "\n".join(lines)
+
+
+def _option_dict(
+    parser: argparse.ArgumentParser, action: argparse.Action
+) -> dict[str, Any]:
+    longs = [option for option in action.option_strings if option.startswith("--")]
+    return {
+        "flags": list(action.option_strings),
+        "display": _action_display(action),
+        "prefix": _shortest_prefix(parser, longs[0]) if longs else None,
+        "takes_value": _action_takes_value(action),
+        "description": action.help or "",
+    }
+
+
+def _render_overview(parser: argparse.ArgumentParser, width: int) -> str:
+    lines = [
+        f"{GRAPE} fermentanyl {__version__}",
+        "CTF crypto triage and attack runner.",
+        "",
+        f"{GRAPE} Usage",
+        "  ferm <command> [options]",
+        "  ferm help [command|topic]",
+        "  ferm help flags",
+        "",
+        f"{GRAPE} Commands",
+    ]
+    command_rows = []
+    for name in _COMMAND_ORDER:
+        aliases = _COMMAND_ALIASES.get(name, ())
+        label = name if not aliases else f"{name} ({', '.join(aliases)})"
+        command_rows.append((label, _COMMAND_INFO[name].summary))
+    lines.append(_format_rows(command_rows, width))
+    lines.extend(["", f"{GRAPE} Quick start"])
+    lines.extend(f"  {example}" for example in _QUICK_START)
+    lines.extend(["", f"{GRAPE} Topics"])
+    lines.append(_format_rows(list(_TOPICS.items()), width))
+    lines.extend(["", f"{GRAPE} Global options"])
+    lines.append(_format_rows(_option_rows(parser), width))
+    lines.extend(
+        [
+            "",
+            f"{GRAPE} Flag abbreviations",
+            "  Any unambiguous prefix works: --v is --verbose where available,",
+            "  and --js is --json. Ambiguous prefixes list their candidates.",
+            "  Run `ferm help <command>` or `ferm help flags` for details.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _render_command(parser: argparse.ArgumentParser, command: str, width: int) -> str:
+    info = _COMMAND_INFO[command]
+    aliases = _COMMAND_ALIASES.get(command, ())
+    title = f"{GRAPE} ferm {command}"
+    if aliases:
+        title += f"  (alias: {', '.join(aliases)})"
+    lines = [title, ""]
+    if parser.description:
+        lines.extend([textwrap.fill(parser.description, width=width), ""])
+    lines.extend([f"{GRAPE} Usage", _usage(parser, width), ""])
+    positionals = _positional_rows(parser)
+    if positionals:
+        lines.extend([f"{GRAPE} Arguments", _format_rows(positionals, width), ""])
+    lines.extend(
+        [
+            f"{GRAPE} Options",
+            _format_rows(_option_rows(parser), width),
+            "",
+            f"{GRAPE} Examples",
+        ]
+    )
+    lines.extend(f"  {example}" for example in info.examples)
+    lines.extend(
+        [
+            "",
+            f"{GRAPE} Shortcuts",
+            "  Any unambiguous long-flag prefix works: --v is --verbose.",
+            "  Run `ferm help flags` for every flag and its shortest prefix.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _render_flags(parser: argparse.ArgumentParser, width: int) -> str:
+    lines = [
+        f"{GRAPE} fermentanyl {__version__} flag reference",
+        "",
+        "Any unambiguous long-flag prefix works: --v is --verbose where available.",
+        "The value in parentheses is the shortest unambiguous prefix.",
+        "In `ferm rsa`, --j is ambiguous; use --jo (--jobs) or --js (--json).",
+        "",
+    ]
+    sections: list[tuple[str, argparse.ArgumentParser]] = [("Global", parser)]
+    for name in _COMMAND_ORDER:
+        sub = _command_parser(parser, name)
+        if sub is not None:
+            sections.append((f"ferm {name}", sub))
+    for title, sub in sections:
+        lines.extend(
+            [
+                f"{GRAPE} {title}",
+                _format_rows(_option_rows(sub), width),
+                "",
+            ]
+        )
+    return "\n".join(lines).rstrip()
+
+
+def _render_attacks(width: int) -> str:
+    lines = [f"{GRAPE} Registered attacks", ""]
+    for category in categories():
+        group = [
+            attack for attack in registered_attacks() if attack.category == category
+        ]
+        lines.append(f"{GRAPE} {category} ({len(group)})")
+        rows = []
+        for attack in group:
+            deps = (
+                f"  deps: {', '.join(attack.optional_deps)}"
+                if attack.optional_deps
+                else ""
+            )
+            description = (
+                f"{attack.summary}  inputs: {', '.join(attack.input_types)}{deps}"
+            )
+            rows.append((f"{attack.name} [{attack.cost}]", description))
+        lines.extend([_format_rows(rows, width), ""])
+    return "\n".join(lines).rstrip()
+
+
+def _render_examples() -> str:
+    lines = [f"{GRAPE} Recipes", ""]
+    for name in _COMMAND_ORDER:
+        lines.append(f"{GRAPE} {name}")
+        lines.extend(f"  {example}" for example in _COMMAND_INFO[name].examples)
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
+def _overview_json(parser: argparse.ArgumentParser) -> dict[str, Any]:
+    return {
+        "version": __version__,
+        "commands": [
+            {
+                "name": name,
+                "aliases": list(_COMMAND_ALIASES.get(name, ())),
+                "summary": _COMMAND_INFO[name].summary,
+            }
+            for name in _COMMAND_ORDER
+        ],
+        "topics": [
+            {"name": name, "description": description}
+            for name, description in _TOPICS.items()
+        ],
+        "global_options": [
+            _option_dict(parser, action)
+            for action in parser._actions
+            if action.option_strings
+        ],
+    }
+
+
+def _command_json(parser: argparse.ArgumentParser, command: str) -> dict[str, Any]:
+    return {
+        "command": command,
+        "aliases": list(_COMMAND_ALIASES.get(command, ())),
+        "summary": _COMMAND_INFO[command].summary,
+        "description": parser.description or "",
+        "usage": parser.format_usage().strip(),
+        "arguments": [
+            {"display": _positional_display(action), "description": action.help or ""}
+            for action in parser._actions
+            if not action.option_strings
+            and not isinstance(action, argparse._SubParsersAction)
+        ],
+        "options": [
+            _option_dict(parser, action)
+            for action in parser._actions
+            if action.option_strings
+        ],
+        "examples": list(_COMMAND_INFO[command].examples),
+    }
+
+
+def _flags_json(parser: argparse.ArgumentParser) -> dict[str, Any]:
+    global_options = _overview_json(parser)["global_options"]
+    sections = [{"command": "global", "options": global_options}]
+    for name in _COMMAND_ORDER:
+        sub = _command_parser(parser, name)
+        if sub is not None:
+            sections.append(
+                {
+                    "command": name,
+                    "aliases": list(_COMMAND_ALIASES.get(name, ())),
+                    "options": [
+                        _option_dict(sub, action)
+                        for action in sub._actions
+                        if action.option_strings
+                    ],
+                }
+            )
+    return {
+        "abbreviation": "any unambiguous prefix of a long flag",
+        "sections": sections,
+    }
+
+
+def render_help(parser: argparse.ArgumentParser) -> str:
+    """Render the grape-branded help for ``parser``.
+
+    Args:
+        parser: The root ``ferm`` parser or one of its subparsers.
+
+    Returns:
+        The help text, including usage, options and examples.
+
+    Example:
+        >>> "ferm help flags" in render_help(build_parser())
+        True
+    """
+    width = _terminal_width()
+    command = _command_name(parser)
+    if command is None:
+        text = _render_overview(parser, width)
+    else:
+        text = _render_command(parser, command, width)
+    return text if text.endswith("\n") else text + "\n"
+
+
+def _suggest_options(parser: argparse.ArgumentParser, token: str) -> list[str]:
+    if not token.startswith("--"):
+        return []
+    return difflib.get_close_matches(token, _long_options(parser), n=3, cutoff=0.6)
+
+
+def _suggestion_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Return the active subparser for the most recent argv, if any."""
+    raw_args = getattr(parser, "_raw_args", ())
+    for token in raw_args:
+        if token.startswith("-"):
+            continue
+        sub = _command_parser(parser, token)
+        if sub is not None:
+            return sub
+    return parser
+
+
+class FermentanylParser(argparse.ArgumentParser):
+    """Argument parser with grape-branded help and typo suggestions."""
+
+    def parse_args(
+        self,
+        args: Sequence[str] | None = None,
+        namespace: argparse.Namespace | None = None,
+    ) -> argparse.Namespace:
+        self._raw_args = list(sys.argv[1:] if args is None else args)
+        return super().parse_args(args, namespace)
+
+    def format_help(self) -> str:
+        return render_help(self)
+
+    def error(self, message: str) -> None:
+        hint = ""
+        active = _suggestion_parser(self)
+        unrecognized = re.search(r"unrecognized arguments: (--?[\w-]+)", message)
+        if unrecognized:
+            suggestions = _suggest_options(active, unrecognized.group(1))
+            if suggestions:
+                hint = f"\n{GRAPE} did you mean {', '.join(suggestions)}?"
+        invalid = re.search(r"invalid choice: '([^']+)'", message)
+        if invalid:
+            suggestions = difflib.get_close_matches(
+                invalid.group(1), _command_names(self), n=3
+            )
+            if suggestions:
+                hint = f"\n{GRAPE} did you mean {', '.join(suggestions)}?"
+        if "ambiguous option" in message:
+            hint = f"\n{GRAPE} use a longer prefix or run `{_help_hint(self)}`."
+        active.print_usage(sys.stderr)
+        self.exit(
+            2,
+            f"{GRAPE} {self.prog}: error: {message}{hint}\n"
+            f"{GRAPE} hint: run `{_help_hint(self)}`.\n",
+        )
 
 
 def _jsonable(value: Any) -> Any:
@@ -351,7 +971,7 @@ def run_attacks(
 
 def _print_catalogue(params: Mapping[str, Any], max_cost: str | None) -> None:
     matches = _matching(params, max_cost=max_cost)
-    print("attacks matching the supplied inputs:")
+    print(f"{GRAPE} attacks matching the supplied inputs:")
     if not matches:
         print("  (none)")
         return
@@ -367,10 +987,10 @@ def _print_catalogue(params: Mapping[str, Any], max_cost: str | None) -> None:
 
 def _print_attack_result(result: AttackResult, *, verbose: bool) -> None:
     if result.succeeded:
-        print(f"{result.attack}: {_format_value(result.value)}")
-        print(f"confidence: {result.confidence:.2f}, elapsed: {result.elapsed:.3f}s")
+        print(f"{GRAPE} {result.attack}: {_format_value(result.value)}")
+        print(f"  confidence: {result.confidence:.2f}, elapsed: {result.elapsed:.3f}s")
     else:
-        print("no attack succeeded")
+        print(f"{GRAPE} no attack succeeded")
     if verbose:
         for attempt in result.tried:
             line = f"  {attempt.attack}: {attempt.status} ({attempt.elapsed:.3f}s)"
@@ -408,17 +1028,17 @@ def _cmd_solve(args: argparse.Namespace) -> int:
         if args.explain:
             classification = classify(data)
             print(
-                "classification: "
+                f"{GRAPE} classification: "
                 f"{classification['kind']} "
                 f"({classification['score']:.1f})"
             )
-            print("detection order: " + " -> ".join(_DETECTION_ORDER))
-        print(f"kind: {result['kind']}")
-        print(f"value: {_format_value(result['value'])}")
+            print("  detection order: " + " -> ".join(_DETECTION_ORDER))
+        print(f"{GRAPE} kind: {result['kind']}")
+        print(f"  value: {_format_value(result['value'])}")
         if args.verbose or args.explain:
             details = result.get("details") or {}
             if details:
-                print("details: " + json.dumps(_jsonable(details), sort_keys=True))
+                print("  details: " + json.dumps(_jsonable(details), sort_keys=True))
     return 0 if result["kind"] != "raw" else 1
 
 
@@ -668,6 +1288,353 @@ def _cmd_corpus(args: argparse.Namespace) -> int:
     return 0 if (result.strict_ok if args.strict else result.ok) else 1
 
 
+def _render_function_help(spec: api.FunctionSpec, width: int) -> str:
+    lines = [f"{GRAPE} {spec.name}", ""]
+    if spec.summary:
+        lines.extend([textwrap.fill(spec.summary, width=width), ""])
+    lines.extend([f"{GRAPE} Usage", f"  ferm call {spec.name} [options]", ""])
+    rows: list[tuple[str, str]] = []
+    for parameter in spec.parameters:
+        flag = "--" + parameter.name.replace("_", "-")
+        if parameter.annotation is bool:
+            flag += " / " + "--no-" + parameter.name.replace("_", "-")
+        else:
+            flag += " VALUE"
+        if parameter.kind == "var_positional":
+            flag += " ..."
+        if parameter.callback and parameter.required:
+            flag += "  [callback]"
+        detail = parameter.annotation_text
+        if parameter.has_default:
+            detail += f" (default: {parameter.default!r})"
+        if parameter.description:
+            detail += f" - {parameter.description}"
+        rows.append((flag, detail))
+    lines.extend([f"{GRAPE} Parameters", _format_rows(rows, width)])
+    lines.extend(
+        [
+            "",
+            f"{GRAPE} Values",
+            "  hex:0011ff   hexadecimal bytes",
+            "  b64:...      base64 bytes",
+            "  str:...      literal text",
+            "  @path        read a file",
+            "  json:...     structured JSON",
+            "",
+            f"{GRAPE} Examples",
+            f"  ferm call {spec.name} --help",
+            f"  ferm functions {spec.module}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _load_json_argument(text: str) -> Any:
+    if text.startswith("@") and len(text) > 1:
+        text = Path(text[1:]).expanduser().read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise FermentanylError(f"invalid JSON arguments: {exc}") from exc
+
+
+def _parse_call_arguments(
+    spec: api.FunctionSpec, tokens: Sequence[str]
+) -> tuple[list[str], dict[str, Any], dict[str, Any]]:
+    positional: list[str] = []
+    options: dict[str, Any] = {}
+    control: dict[str, Any] = {
+        "json": False,
+        "raw": False,
+        "help": False,
+        "output": None,
+    }
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            positional.extend(tokens[index + 1 :])
+            break
+        if token in ("-h", "--help"):
+            control["help"] = True
+            index += 1
+            continue
+        if token in ("-j", "--json"):
+            control["json"] = True
+            index += 1
+            continue
+        if token in ("-r", "--raw"):
+            control["raw"] = True
+            index += 1
+            continue
+        if token in ("-o", "--output"):
+            if index + 1 >= len(tokens):
+                raise FermentanylError("--output needs a path")
+            control["output"] = Path(tokens[index + 1]).expanduser()
+            index += 2
+            continue
+        if token.startswith("--output="):
+            control["output"] = Path(token.split("=", 1)[1]).expanduser()
+            index += 1
+            continue
+        if token == "--args-json" or token.startswith("--args-json="):
+            if token == "--args-json":
+                if index + 1 >= len(tokens):
+                    raise FermentanylError("--args-json needs a JSON object or @file")
+                payload = _load_json_argument(tokens[index + 1])
+                index += 2
+            else:
+                payload = _load_json_argument(token.split("=", 1)[1])
+                index += 1
+            if not isinstance(payload, dict):
+                raise FermentanylError("--args-json must contain a JSON object")
+            options.update(payload)
+            continue
+        if token.startswith("--"):
+            name, separator, inline = token[2:].partition("=")
+            negated = False
+            try:
+                parameter = spec.find_parameter(name)
+            except FermentanylError:
+                if not name.startswith("no-"):
+                    raise
+                parameter = spec.find_parameter(name[3:])
+                negated = True
+            if parameter.annotation is bool and (negated or separator):
+                if negated:
+                    options[parameter.name] = False
+                else:
+                    options[parameter.name] = inline
+                index += 1
+                continue
+            if parameter.annotation is bool and not separator:
+                if index + 1 < len(tokens) and tokens[index + 1].lower() in {
+                    "true",
+                    "false",
+                    "yes",
+                    "no",
+                    "on",
+                    "off",
+                    "1",
+                    "0",
+                }:
+                    options[parameter.name] = tokens[index + 1]
+                    index += 2
+                else:
+                    options[parameter.name] = True
+                    index += 1
+                continue
+            if separator:
+                value = inline
+            else:
+                if index + 1 >= len(tokens):
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} needs a value"
+                    )
+                value = tokens[index + 1]
+                if value.startswith("--"):
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} needs a value"
+                    )
+                index += 1
+            if parameter.name in options:
+                if not parameter.sequence:
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} was given more than once"
+                    )
+                existing = options[parameter.name]
+                if isinstance(existing, list):
+                    existing.append(value)
+                else:
+                    options[parameter.name] = [existing, value]
+            else:
+                options[parameter.name] = value
+            index += 1
+            continue
+        if (
+            token.startswith("-")
+            and token != "-"
+            and re.fullmatch(r"-\d+(?:\.\d+)?", token) is None
+        ):
+            raise FermentanylError(f"unknown option {token!r}; use --name")
+        positional.append(token)
+        index += 1
+    return positional, options, control
+
+
+def _write_result(value: Any, path: Path) -> None:
+    if isinstance(value, bytes | bytearray | memoryview):
+        data = bytes(value)
+        if str(path) == "-":
+            sys.stdout.buffer.write(data)
+        else:
+            path.write_bytes(data)
+        return
+    text = api.format_result(value)
+    if str(path) == "-":
+        sys.stdout.write(text)
+        if not text.endswith("\n"):
+            sys.stdout.write("\n")
+    else:
+        path.write_text(text + ("" if text.endswith("\n") else "\n"), encoding="utf-8")
+
+
+def _cmd_call(args: argparse.Namespace) -> int:
+    if not args.name:
+        print(f"{GRAPE} usage: ferm call <module.function> [options]")
+        print(f"{GRAPE} hint: run `ferm functions` to list functions.")
+        return 2
+    spec = api.resolve(args.name)
+    positional, options, control = _parse_call_arguments(spec, args.values)
+    if control["help"]:
+        print(_render_function_help(spec, _terminal_width()))
+        return 0
+
+    result = api.call(spec, positional, options)
+    truncated = False
+    if isinstance(result, Iterator):
+        items = list(itertools.islice(result, 1000))
+        truncated = next(result, None) is not None
+        result = items
+    if truncated:
+        print(f"{GRAPE} note: output truncated to 1000 items", file=sys.stderr)
+
+    json_output = args.json or control["json"]
+    raw_output = args.raw or control["raw"]
+    output = args.output or control["output"]
+    if output is not None:
+        if json_output:
+            payload = {"function": spec.name, "result": api.to_jsonable(result)}
+            text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+            if str(output) == "-":
+                sys.stdout.write(text)
+            else:
+                output.write_text(text, encoding="utf-8")
+        else:
+            _write_result(result, output)
+        return 0
+
+    if json_output:
+        payload = {"function": spec.name, "result": api.to_jsonable(result)}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    elif raw_output:
+        if isinstance(result, bytes | bytearray | memoryview):
+            sys.stdout.buffer.write(bytes(result))
+        elif isinstance(result, str):
+            sys.stdout.write(result)
+        else:
+            raise FermentanylError(
+                "--raw needs a bytes or text result; use --json for structured data"
+            )
+    else:
+        print(f"{GRAPE} {spec.name}: {api.format_result(result)}")
+    return 0 if result is not None else 1
+
+
+def _cmd_functions(args: argparse.Namespace) -> int:
+    module = args.module
+    query = args.query
+    if module is None and query in api.modules():
+        module, query = query, None
+    specs = list(api.catalogue(module=module, query=query))
+    if args.callbacks:
+        specs = [spec for spec in specs if spec.requires_callback]
+    if args.json:
+        payload = {"functions": [spec.as_dict() for spec in specs]}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if specs else 1
+
+    width = _terminal_width()
+    lines = [f"{GRAPE} fermentanyl API ({len(specs)} functions)", ""]
+    for module_name in api.modules():
+        group = [spec for spec in specs if spec.module == module_name]
+        if not group:
+            continue
+        lines.append(f"{GRAPE} {module_name} ({len(group)})")
+        rows: list[tuple[str, str]] = []
+        for spec in group:
+            label = spec.signature if args.signatures else spec.name
+            if spec.requires_callback:
+                label += "  [callback]"
+            rows.append((label, spec.summary))
+        lines.extend([_format_rows(rows, width), ""])
+    if not specs:
+        lines.append("  (none)")
+    lines.extend(
+        [
+            f"{GRAPE} Tips",
+            "  ferm call <function> --help   show parameters and value formats",
+            "  ferm functions --json         machine-readable catalogue",
+        ]
+    )
+    print("\n".join(lines))
+    return 0 if specs else 1
+
+
+def _cmd_help(args: argparse.Namespace) -> int:
+    parser = build_parser()
+    topic = args.topic
+    width = _terminal_width()
+
+    if topic is None or topic in {"commands", "overview"}:
+        if args.json:
+            print(json.dumps(_overview_json(parser), indent=2, sort_keys=True))
+        else:
+            print(_render_overview(parser, width))
+        return 0
+
+    command = _canonical_command(topic)
+    if command is not None:
+        sub = _command_parser(parser, command)
+        if sub is not None:
+            if args.json:
+                payload = _command_json(sub, command)
+                print(json.dumps(payload, indent=2, sort_keys=True))
+            else:
+                print(_render_command(sub, command, width))
+            return 0
+
+    if topic == "flags":
+        if args.json:
+            print(json.dumps(_flags_json(parser), indent=2, sort_keys=True))
+        else:
+            print(_render_flags(parser, width))
+        return 0
+    if topic == "attacks":
+        if args.json:
+            payload = {"attacks": [attack.as_dict() for attack in registered_attacks()]}
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(_render_attacks(width))
+        return 0
+    if topic == "examples":
+        if args.json:
+            payload = {
+                "commands": [
+                    {
+                        "name": name,
+                        "examples": list(_COMMAND_INFO[name].examples),
+                    }
+                    for name in _COMMAND_ORDER
+                ]
+            }
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(_render_examples())
+        return 0
+
+    choices = [*_COMMAND_ORDER, *_TOPICS, "commands", "overview"]
+    suggestions = difflib.get_close_matches(topic, choices, n=3)
+    print(f"{GRAPE} ferm: error: unknown help topic {topic!r}", file=sys.stderr)
+    if suggestions:
+        print(f"{GRAPE} did you mean: {', '.join(suggestions)}?", file=sys.stderr)
+    print(
+        f"{GRAPE} hint: run `ferm help` to list commands and topics.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``ferm`` argument parser.
 
@@ -676,39 +1643,49 @@ def build_parser() -> argparse.ArgumentParser:
         >>> parser.prog
         'ferm'
     """
-    parser = argparse.ArgumentParser(
+    parser = FermentanylParser(
         prog="ferm",
         description="CTF crypto triage and attack runner.",
+        allow_abbrev=True,
     )
     parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__}"
+        "-V", "--version", action="version", version=f"%(prog)s {__version__}"
     )
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
 
     solve_parser = subparsers.add_parser(
-        "solve", help="identify and decode challenge data"
+        "solve",
+        aliases=list(_COMMAND_ALIASES["solve"]),
+        help="identify and decode challenge data",
+        description=(
+            "Identify and decode challenge data: flags, encodings, hashes, "
+            "RSA values, classical ciphers and more."
+        ),
     )
     solve_parser.add_argument(
         "path", type=Path, help="challenge file, or '-' for standard input"
     )
     solve_parser.add_argument(
-        "--json", action="store_true", help="emit JSON instead of text"
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
     )
     solve_parser.add_argument(
-        "--verbose", action="store_true", help="show detection details"
+        "-v", "--verbose", action="store_true", help="show detection details"
     )
     solve_parser.add_argument(
+        "-e",
         "--explain",
         action="store_true",
         help="show the detection order and details",
     )
     solve_parser.add_argument(
+        "-d",
         "--max-depth",
         type=int,
         default=10,
         help="maximum encoding layers to peel (default: 10)",
     )
     solve_parser.add_argument(
+        "-C",
         "--no-classical",
         action="store_true",
         help="skip Caesar and single-byte XOR heuristics",
@@ -716,16 +1693,24 @@ def build_parser() -> argparse.ArgumentParser:
     solve_parser.set_defaults(handler=_cmd_solve)
 
     rsa_parser = subparsers.add_parser(
-        "rsa", help="run registered attacks against RSA values"
+        "rsa",
+        aliases=list(_COMMAND_ALIASES["rsa"]),
+        help="run registered attacks against RSA values",
+        description=(
+            "Run every registered attack whose inputs are present, cheapest "
+            "first, and verify each result against the supplied values."
+        ),
     )
     rsa_parser.add_argument(
+        "-n",
         "--n",
         type=int,
         action="append",
         help="modulus; repeat it for Hastad broadcast",
     )
-    rsa_parser.add_argument("--e", type=int, help="public exponent")
+    rsa_parser.add_argument("-e", "--e", type=int, help="public exponent")
     rsa_parser.add_argument(
+        "-c",
         "--c",
         type=int,
         action="append",
@@ -736,25 +1721,37 @@ def build_parser() -> argparse.ArgumentParser:
     rsa_parser.add_argument("--c2", type=int, help="second ciphertext")
     rsa_parser.add_argument("--e2", type=int, help="second exponent")
     rsa_parser.add_argument(
+        "-t",
         "--timeout",
         type=float,
         default=None,
         help="per-attack seconds (batch deadline when --jobs > 1)",
     )
     rsa_parser.add_argument(
-        "--budget", type=float, default=None, help="total seconds for the sweep"
+        "-b", "--budget", type=float, default=None, help="total seconds for the sweep"
     )
     rsa_parser.add_argument(
-        "--jobs", type=int, default=1, help="parallel worker processes (default: 1)"
+        "-w",
+        "--jobs",
+        type=int,
+        default=1,
+        help="parallel worker processes (default: 1)",
     )
     rsa_parser.add_argument(
-        "--max-cost", choices=COSTS, default=None, help="highest attack cost to run"
+        "-m",
+        "--max-cost",
+        choices=COSTS,
+        default=None,
+        help="highest attack cost to run",
     )
     rsa_parser.add_argument(
-        "--json", action="store_true", help="emit JSON instead of text"
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
     )
-    rsa_parser.add_argument("--verbose", action="store_true", help="show every attempt")
     rsa_parser.add_argument(
+        "-v", "--verbose", action="store_true", help="show every attempt"
+    )
+    rsa_parser.add_argument(
+        "-x",
         "--explain",
         action="store_true",
         help="show the matching attacks and why each one did or did not run",
@@ -762,7 +1759,13 @@ def build_parser() -> argparse.ArgumentParser:
     rsa_parser.set_defaults(handler=_cmd_rsa)
 
     prng_parser = subparsers.add_parser(
-        "prng", help="recover a toy generator state or search its seed"
+        "prng",
+        aliases=list(_COMMAND_ALIASES["prng"]),
+        help="recover a toy generator state or search its seed",
+        description=(
+            "Recover a toy generator state from consecutive outputs, predict "
+            "future values, or brute-force the seed."
+        ),
     )
     prng_parser.add_argument(
         "generator",
@@ -785,121 +1788,270 @@ def build_parser() -> argparse.ArgumentParser:
         help="output values, or a file containing them",
     )
     prng_parser.add_argument(
-        "--hex", action="store_true", help="parse outputs as hexadecimal"
+        "-x", "--hex", action="store_true", help="parse outputs as hexadecimal"
     )
     prng_parser.add_argument(
-        "--next", type=int, default=5, help="values to predict (default: 5)"
+        "-n", "--next", type=int, default=5, help="values to predict (default: 5)"
     )
     prng_parser.add_argument(
+        "-b",
         "--bits",
         type=int,
         default=31,
         help="retained bits for partial MT (default: 31)",
     )
     prng_parser.add_argument(
-        "--modulus", type=int, default=None, help="known LCG modulus"
+        "-m", "--modulus", type=int, default=None, help="known LCG modulus"
     )
     prng_parser.add_argument(
-        "--search-seed", action="store_true", help="brute-force the seed instead"
+        "-s", "--search-seed", action="store_true", help="brute-force the seed instead"
     )
     prng_parser.add_argument(
+        "-M",
         "--max-seed",
         type=int,
         default=1 << 24,
         help="exclusive seed bound for --search-seed (default: 2**24)",
     )
     prng_parser.add_argument(
-        "--jobs", type=int, default=1, help="parallel seed-search processes"
+        "-w", "--jobs", type=int, default=1, help="parallel seed-search processes"
     )
     prng_parser.add_argument(
-        "--checkpoint", type=Path, default=None, help="seed-search checkpoint file"
+        "-c",
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="seed-search checkpoint file",
     )
-    prng_parser.add_argument("--json", action="store_true", help="emit JSON")
+    prng_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     prng_parser.set_defaults(handler=_cmd_prng)
 
     crack_parser = subparsers.add_parser(
-        "crack", help="crack a digest with masks, rules, hashcat or john"
+        "crack",
+        aliases=list(_COMMAND_ALIASES["crack"]),
+        help="crack a digest with masks, rules, hashcat or john",
+        description=(
+            "Crack a digest with the built-in mask, rule or dictionary engine, "
+            "or delegate to hashcat or john."
+        ),
     )
     crack_parser.add_argument("target", help="hex digest or raw hash")
-    crack_parser.add_argument("--mask", default=None, help="hashcat-style mask")
-    crack_parser.add_argument("--wordlist", default=None, help="wordlist path")
+    crack_parser.add_argument("-m", "--mask", default=None, help="hashcat-style mask")
+    crack_parser.add_argument("-W", "--wordlist", default=None, help="wordlist path")
     crack_parser.add_argument(
+        "-r",
         "--rules",
         action="append",
         default=None,
         help="hashcat rule; repeat for several rules",
     )
     crack_parser.add_argument(
-        "--algorithm", default="sha256", help="hash algorithm (default: sha256)"
+        "-a",
+        "--algorithm",
+        default="sha256",
+        help="hash algorithm (default: sha256)",
     )
     crack_parser.add_argument(
-        "--mode", type=int, default=None, help="hashcat mode; overrides --algorithm"
+        "-M",
+        "--mode",
+        type=int,
+        default=None,
+        help="hashcat mode; overrides --algorithm",
     )
     crack_parser.add_argument(
-        "--format", default=None, help="John format; overrides --algorithm"
+        "-f", "--format", default=None, help="John format; overrides --algorithm"
     )
     crack_parser.add_argument(
-        "--workers", "--jobs", dest="jobs", type=int, default=1, help="parallel workers"
+        "-w",
+        "--workers",
+        "--jobs",
+        dest="jobs",
+        type=int,
+        default=1,
+        help="parallel workers",
     )
     crack_parser.add_argument(
-        "--timeout", type=float, default=None, help="external tool timeout in seconds"
+        "-t",
+        "--timeout",
+        type=float,
+        default=None,
+        help="external tool timeout in seconds",
     )
     crack_parser.add_argument(
-        "--checkpoint", type=Path, default=None, help="resume file for mask attacks"
+        "-c",
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="resume file for mask attacks",
     )
     crack_parser.add_argument(
-        "--hashcat", action="store_true", help="delegate to hashcat"
+        "-H", "--hashcat", action="store_true", help="delegate to hashcat"
     )
-    crack_parser.add_argument("--john", action="store_true", help="delegate to john")
-    crack_parser.add_argument("--json", action="store_true", help="emit JSON")
+    crack_parser.add_argument(
+        "-J", "--john", action="store_true", help="delegate to john"
+    )
+    crack_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     crack_parser.set_defaults(handler=_cmd_crack)
 
     jwt_parser = subparsers.add_parser(
-        "jwt", help="crack a JWT secret or forge alg=none/confusion tokens"
+        "jwt",
+        aliases=list(_COMMAND_ALIASES["jwt"]),
+        help="crack a JWT secret or forge alg=none/confusion tokens",
+        description=(
+            "Crack a JWT HMAC secret, rewrite a token with alg=none, or forge "
+            "an RSA-to-HS256 algorithm-confusion token."
+        ),
     )
     jwt_parser.add_argument("token", help="JWT string")
-    jwt_parser.add_argument("--wordlist", default=None, help="wordlist path")
-    jwt_parser.add_argument("--mask", default=None, help="hashcat-style mask")
+    jwt_parser.add_argument("-w", "--wordlist", default=None, help="wordlist path")
+    jwt_parser.add_argument("-m", "--mask", default=None, help="hashcat-style mask")
     jwt_parser.add_argument(
-        "--forge-none", action="store_true", help="rewrite the token with alg=none"
+        "-n",
+        "--forge-none",
+        action="store_true",
+        help="rewrite the token with alg=none",
     )
     jwt_parser.add_argument(
-        "--public-key", default=None, help="PEM public key for algorithm confusion"
+        "-k",
+        "--public-key",
+        default=None,
+        help="PEM public key for algorithm confusion",
     )
     jwt_parser.add_argument(
+        "-a",
         "--algorithm",
         default="HS256",
         help="HMAC algorithm for confusion (default: HS256)",
     )
     jwt_parser.add_argument(
-        "--workers", "--jobs", dest="jobs", type=int, default=1, help="parallel workers"
+        "-W",
+        "--workers",
+        "--jobs",
+        dest="jobs",
+        type=int,
+        default=1,
+        help="parallel workers",
     )
-    jwt_parser.add_argument("--json", action="store_true", help="emit JSON")
+    jwt_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     jwt_parser.set_defaults(handler=_cmd_jwt)
 
     corpus_parser = subparsers.add_parser(
-        "corpus", help="run the bundled CTF-style regression corpus"
+        "corpus",
+        aliases=list(_COMMAND_ALIASES["corpus"]),
+        help="run the bundled CTF-style regression corpus",
+        description=(
+            "Run the bundled CTF-style regression corpus, list cases, or filter "
+            "by category."
+        ),
     )
     corpus_parser.add_argument(
+        "-p",
         "--path",
         type=Path,
         default=None,
         help="corpus directory (default: the repository corpus/)",
     )
     corpus_parser.add_argument(
-        "--filter", default=None, help="only cases matching this text"
+        "-f", "--filter", default=None, help="only cases matching this text"
     )
     corpus_parser.add_argument(
-        "--list", action="store_true", help="list matching cases without running them"
+        "-l",
+        "--list",
+        action="store_true",
+        help="list matching cases without running them",
     )
     corpus_parser.add_argument(
-        "--strict", action="store_true", help="treat skipped cases as failures"
+        "-s", "--strict", action="store_true", help="treat skipped cases as failures"
     )
     corpus_parser.add_argument(
-        "--timeout", type=float, default=None, help="per-case timeout in seconds"
+        "-t", "--timeout", type=float, default=None, help="per-case timeout in seconds"
     )
-    corpus_parser.add_argument("--json", action="store_true", help="emit JSON")
+    corpus_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     corpus_parser.set_defaults(handler=_cmd_corpus)
+
+    call_parser = subparsers.add_parser(
+        "call",
+        aliases=list(_COMMAND_ALIASES["call"]),
+        help="call any public library function",
+        description=(
+            "Call any public library function by name.  Values accept hex:, "
+            "b64:, str:, @file and json: prefixes, and any unambiguous "
+            "--parameter prefix works."
+        ),
+    )
+    call_parser.add_argument(
+        "name",
+        nargs="?",
+        help="module.function, or a function name that is unique",
+    )
+    call_parser.add_argument(
+        "values",
+        nargs=argparse.REMAINDER,
+        help="positional values and --parameter options",
+    )
+    call_parser.add_argument(
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
+    )
+    call_parser.add_argument(
+        "-r",
+        "--raw",
+        action="store_true",
+        help="write a bytes or text result to standard output without decoration",
+    )
+    call_parser.add_argument(
+        "-o", "--output", type=Path, default=None, help="write the result to a file"
+    )
+    call_parser.set_defaults(handler=_cmd_call)
+
+    functions_parser = subparsers.add_parser(
+        "functions",
+        aliases=list(_COMMAND_ALIASES["functions"]),
+        help="list and search callable library functions",
+        description=(
+            "List every public function exposed by `ferm call`, optionally "
+            "filtered by module, name or summary."
+        ),
+    )
+    functions_parser.add_argument(
+        "query", nargs="?", default=None, help="filter by name or summary text"
+    )
+    functions_parser.add_argument(
+        "-m", "--module", default=None, help="only functions from this module"
+    )
+    functions_parser.add_argument(
+        "-s",
+        "--signatures",
+        action="store_true",
+        help="show full signatures instead of names",
+    )
+    functions_parser.add_argument(
+        "-c",
+        "--callbacks",
+        action="store_true",
+        help="only functions that need a Python callback",
+    )
+    functions_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    functions_parser.set_defaults(handler=_cmd_functions)
+
+    help_parser = subparsers.add_parser(
+        "help",
+        aliases=list(_COMMAND_ALIASES["help"]),
+        help="show help for a command, topic or every flag",
+        description=(
+            "Show the grape-branded help overview, one command's options and "
+            "examples, or the flag reference."
+        ),
+    )
+    help_parser.add_argument(
+        "topic",
+        nargs="?",
+        default=None,
+        help="command or topic: flags, attacks, examples",
+    )
+    help_parser.add_argument(
+        "-j", "--json", action="store_true", help="emit machine-readable help"
+    )
+    help_parser.set_defaults(handler=_cmd_help)
 
     return parser
 
@@ -915,11 +2067,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         0
     """
     parser = build_parser()
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        code = exc.code
+        if code is None:
+            return 0
+        return code if isinstance(code, int) else 2
+    if getattr(args, "command", None) is None:
+        sys.stdout.write(render_help(parser))
+        return 0
     try:
         return int(args.handler(args))
     except (FermentanylError, OSError, TypeError, ValueError) as exc:
-        print(f"ferm: error: {exc}", file=sys.stderr)
+        print(f"{GRAPE} ferm: error: {exc}", file=sys.stderr)
         return 2
 
 

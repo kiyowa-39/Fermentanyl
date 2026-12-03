@@ -24,7 +24,8 @@ full function table and installation instructions.
 | [`solve`](solve.md) | Heuristic challenge-data triage |
 | [`extract`](extract.md) | RSA material from labelled text, JSON/Base64 JSON, PEM/DER |
 | [`flags`](flags.md) | Flag-prefix and custom-regex extraction |
-| [`cli`](cli.md) | `ferm solve`, `ferm rsa`, `ferm prng`, `ferm crack`, `ferm jwt`, JSON/explain output, budgets and parallel sweeps |
+| [`cli`](cli.md) | `ferm solve`, `ferm rsa`, `ferm prng`, `ferm crack`, `ferm jwt`, `ferm call`/`ferm functions`, `ferm help`/`ferm help flags`, flag prefixes, JSON/explain output, budgets and parallel sweeps |
+| [`api`](api.md) | Function catalogue, `module.function` resolution and command-line value parsing behind `ferm call` |
 | [`registry`](registry.md) | Attack catalogue: categories, inputs, cost, oracle and dependency flags |
 | [`results`](results.md) | Attempt records, confidence, per-attack and global time budgets |
 | [`backends`](backends.md) | Optional accelerators, process-based timeouts, SageMath subprocess |

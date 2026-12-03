@@ -6,6 +6,7 @@ __version__ = "0.3.0"
 
 from . import (
     aes,
+    api,
     backends,
     bruteforce,
     classical,
@@ -46,6 +47,7 @@ __all__ = [
     "OracleError",
     "__version__",
     "aes",
+    "api",
     "auto_solve",
     "backends",
     "bruteforce",

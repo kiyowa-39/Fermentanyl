@@ -8,6 +8,77 @@ pip install -e .
 ferm --version
 ```
 
+## Help and flag shortcuts
+
+```bash
+ferm help                  # overview, commands and quick start
+ferm help rsa              # one command's options and examples
+ferm help flags            # every flag, alias and shortest prefix
+ferm help attacks          # registry catalogue with optional dependencies
+ferm help examples         # recipes grouped by command
+ferm help flags --json     # machine-readable help
+```
+
+Every long flag accepts any unambiguous prefix, so `--v` and `--verbose` are
+the same flag. Ambiguous prefixes are rejected with the candidate list, for
+example `--j` in `ferm rsa` matches both `--jobs` and `--json`; use `--jo` or
+`--js` instead. Common flags also have short aliases such as `-j`/`--json`,
+`-v`/`--verbose`, `-w`/`--jobs` and `-t`/`--timeout`.
+
+Commands have short aliases too: `s` (solve), `r` (rsa), `p` (prng), `c`
+(crack), `j` (jwt), `co` (corpus), `x`/`invoke` (call), `fn`/`f`/`api`
+(functions) and `h` (help). For example, `ferm r --n 3233` runs the RSA sweep.
+
+The front end uses 🍇 as its only emoji: section headings and result markers are
+grape-branded so the output stays consistent in terminals and logs.
+
+## Call any library function
+
+`ferm call` exposes the public Python API without a bespoke subcommand for
+every function:
+
+```bash
+ferm functions                         # every callable function
+ferm functions rsa                     # one module
+ferm functions fermat                  # search names and summaries
+ferm functions --module ecc --signatures
+ferm functions --json                  # machine-readable catalogue
+
+ferm call numtheory.modinv --a 17 --m 3120
+ferm call classical.caesar_decrypt KHOOR 3
+ferm call aes.cbc_encrypt --plaintext hello --key 000102...0f
+ferm call rsa.fermat_factor 1022117 --json
+ferm call ecc.ec_dlog_bsgs --args-json '{"P": "3,6,97,2,3", ...}'
+ferm call aes.cbc_encrypt --help       # function-specific help
+```
+
+Arguments can be positional, in signature order, or passed as `--name value`.
+Any unambiguous parameter prefix works, and boolean parameters accept
+`--pad`/`--no-pad`. Values are converted from the annotated signature:
+
+| Prefix | Meaning |
+| --- | --- |
+| `hex:0011ff` | Hexadecimal bytes. |
+| `b64:QUI=` | Base64 bytes. |
+| `str:hello` | Literal text, even if it starts with a prefix. |
+| `@path` | Read a file (bytes for byte parameters, text for strings). |
+| `json:...` | Structured JSON for lists, mappings and dataclasses. |
+
+Plain text becomes `str` or UTF-8 bytes depending on the parameter. Lists can
+be comma-separated, JSON arrays, or repeated options for sequence parameters.
+Points accept `x,y,p,a,b` or a JSON object with a nested `curve`; curves accept
+`p,a,b`. `--args-json` passes a whole JSON object, which is convenient for
+dataclasses and nested values.
+
+`--json` prints `{"function": ..., "result": ...}`. `--raw` writes a bytes or
+text result without decoration, and `--output PATH` (or `-o`) writes to a file.
+The exit status is `0` for a successful call, `1` when the function returns
+`None`, and `2` for a bad invocation.
+
+Functions whose signatures contain a `Callable` are listed with a `[callback]`
+marker but cannot be called from the CLI: oracle-driven attacks still need a
+Python callback. See [`api.md`](api.md) for the module API.
+
 ## Triage a file
 
 ```bash
@@ -40,15 +111,18 @@ pair; repeated `--n` and `--c` supply the moduli and ciphertexts for Håstad.
 
 Options:
 
-| Option | Meaning |
-| --- | --- |
-| `--timeout SECONDS` | Per-attack limit. With `--jobs > 1` it becomes the batch deadline. |
-| `--budget SECONDS` | Total limit for the whole sweep. |
-| `--jobs N` | Run attacks in `N` worker processes. |
-| `--max-cost COST` | `cheap`, `moderate` or `expensive`. |
-| `--json` | Emit the `AttackResult` dictionary, including every attempt. |
-| `--verbose` | Show every attempt, including failures and skips. |
-| `--explain` | Show the matching catalogue and why each attack ran or was skipped. |
+| Option | Short | Meaning |
+| --- | --- | --- |
+| `--n INT` | `-n` | Modulus; repeat for Håstad broadcast. |
+| `--e INT` | `-e` | Public exponent. |
+| `--c INT` | `-c` | Ciphertext; repeat for Håstad broadcast. |
+| `--timeout SECONDS` | `-t` | Per-attack limit. With `--jobs > 1` it becomes the batch deadline. |
+| `--budget SECONDS` | `-b` | Total limit for the whole sweep. |
+| `--jobs N` | `-w` | Run attacks in `N` worker processes. |
+| `--max-cost COST` | `-m` | `cheap`, `moderate` or `expensive`. |
+| `--json` | `-j` | Emit the `AttackResult` dictionary, including every attempt. |
+| `--verbose` | `-v` | Show every attempt, including failures and skips. |
+| `--explain` | `-x` | Show the matching catalogue and why each attack ran or was skipped. |
 
 `--json --explain` adds a `catalogue` list to the JSON object. The exit status is
 `0` when an attack succeeded, `1` when nothing worked and `2` for a usage or
