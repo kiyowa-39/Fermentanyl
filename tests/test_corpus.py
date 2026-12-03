@@ -121,6 +121,19 @@ def test_run_case_skips_missing_optional_dependency(tmp_path):
     assert not run.strict_ok
 
 
+def test_unimportable_optional_dependency_skips_the_case(tmp_path, monkeypatch):
+    (tmp_path / "broken_dependency.py").write_text(
+        "raise ImportError('missing transitive dependency')\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _make_case(tmp_path, requires=["broken_dependency"])
+    case = corpus.load_cases(tmp_path)[0]
+    assert case.missing_deps == ("broken_dependency",)
+    result = corpus.run_case(case)
+    assert result.skipped
+    assert "broken_dependency" in result.failure
+
+
 def test_run_case_reports_a_mismatch(tmp_path):
     _make_case(tmp_path, source="def solve():\n    return 'flag{wrong}'\n")
     result = corpus.run_case(corpus.load_cases(tmp_path)[0])

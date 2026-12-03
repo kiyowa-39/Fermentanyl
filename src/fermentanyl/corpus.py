@@ -90,9 +90,14 @@ def default_corpus_dir() -> Path:
 
 def _module_available(name: str) -> bool:
     try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ValueError):  # pragma: no cover - broken installations
+        if importlib.util.find_spec(name) is None:
+            return False
+        # A module can be installed yet still fail to import when one of its own
+        # dependencies is missing (fpylll without cysignals, for example).
+        importlib.import_module(name)
+    except Exception:  # a broken install must count as missing
         return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)

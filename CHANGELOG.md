@@ -92,6 +92,10 @@ All notable changes to this project are documented here. The format is based on
 - `scripts/release.py` now runs the gate first, then bumps the version, then
   builds and checks the bumped artifacts; stale `dist/` files are removed
   before building.
+- `ferm corpus` treats a `requires` module that is installed but fails to
+  import (for example `fpylll` without `cysignals`) as missing instead of
+  failing the case, and the native all-extras CI job installs every extra from
+  `pyproject.toml` rather than a hand-picked subset.
 
 ## [0.2.0] - 2026-11-30
 
