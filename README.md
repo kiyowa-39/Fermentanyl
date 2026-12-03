@@ -20,7 +20,7 @@ attacks, and every attack verifies its result before returning it.
 
 ## Status
 
-- **Alpha** (`0.2.x`). The API is usable but may change between minor releases.
+- **Alpha** (`0.3.x`). The API is usable but may change between minor releases.
 - **Python 3.10+**; CI covers 3.10 through 3.15.
 - Base dependencies are `pycryptodome` and `sympy`.
 - `gmpy2` is optional and accelerates big-integer roots; a pure-Python fallback
@@ -842,6 +842,9 @@ full docstring with types, arguments, return value, and an example.
 | `run_corpus` | `run_corpus(*, root=None, pattern=None, timeout=None)` | `CorpusResult` |
 
 ### Errors
+
+The full hierarchy and conventions are documented in
+[`docs/errors.md`](docs/errors.md).
 
 | Exception | Meaning |
 | --- | --- |

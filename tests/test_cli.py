@@ -106,7 +106,12 @@ def test_run_attacks_parallel_sweep():
 
 
 def test_run_attacks_honours_budgets(monkeypatch):
-    expired = run_attacks({"n": 1009 * 1013}, budget=Budget(total=1e-9))
+    # Start the budget in the past: a one-nanosecond total is shorter than the
+    # monotonic clock resolution on some runners (notably Windows), so relying
+    # on wall-clock drift makes the outcome platform-dependent.
+    budget = Budget(total=1e-9)
+    budget._started -= 1
+    expired = run_attacks({"n": 1009 * 1013}, budget=budget)
     assert not expired.succeeded
     assert "time budget exhausted" in expired.failure
 
