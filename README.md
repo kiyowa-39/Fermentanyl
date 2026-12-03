@@ -234,6 +234,10 @@ ferm crack 7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451 --ma
 ferm jwt eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.c2ln --wordlist secrets.txt
 ferm corpus --list
 ferm corpus --filter rsa
+ferm functions rsa
+ferm call numtheory.modinv --a 17 --m 3120
+ferm call aes.cbc_encrypt --plaintext hello --key 000102030405060708090a0b0c0d0e0f
+ferm call rsa.fermat_factor 1022117 --json
 ```
 
 `ferm help` gives an overview, `ferm help <command>` documents one command, and
@@ -241,6 +245,11 @@ ferm corpus --filter rsa
 unambiguous prefix. Any unambiguous prefix works (`--v` is `--verbose`), and
 commands have aliases (`ferm r` is `ferm rsa`). The CLI uses 🍇 as its only
 emoji.
+
+`ferm call` exposes most of the Python API: `ferm functions` lists every
+callable function, `ferm call <module.function>` invokes one, and values accept
+`hex:`, `b64:`, `@file` and `json:` prefixes. Functions with callback
+parameters are listed but remain Python-only. See [`docs/api.md`](docs/api.md).
 
 `ferm rsa` runs matching registry attacks cheapest-first, verifies their results
 and records skipped optional dependencies. `--timeout` and `--budget` enforce
@@ -767,6 +776,16 @@ full docstring with types, arguments, return value, and an example.
 | `find_flags` | `find_flags(data, *, patterns=None, prefixes=None, include_defaults=True, ignore_case=True)` | distinct matches in first-seen order |
 | `first_flag` | same keyword arguments | first match `str` or `None` |
 | `has_flag` | same keyword arguments | `bool` |
+
+### `fermentanyl.api`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `catalogue` | `catalogue(module=None, query=None)` | public `FunctionSpec` objects, sorted by module and name |
+| `resolve` | `resolve(name)` | `FunctionSpec`; accepts `module.function` or a unique bare name |
+| `parse_value` | `parse_value(text, annotation)` | text converted to `int`, `bytes`, sequences, dataclasses and more |
+| `call`, `invoke` | `call(spec, positional=(), options=None)`, `invoke(name, arguments=(), *, options=None)` | function result; coerces CLI-style arguments |
+| `to_jsonable`, `format_result` | `to_jsonable(value)`, `format_result(value)` | JSON-safe data / terminal text |
 
 ### `fermentanyl.cli`
 

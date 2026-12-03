@@ -16,18 +16,19 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import itertools
 import json
 import re
 import shutil
 import sys
 import textwrap
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bruteforce, corpus, prng
+from . import __version__, api, bruteforce, corpus, prng
 from .backends import map_parallel, run_with_timeout
 from .errors import (
     AttackNotApplicable,
@@ -57,7 +58,17 @@ _DETECTION_ORDER = (
 GRAPE = "🍇"
 """The only emoji the command-line front end prints."""
 
-_COMMAND_ORDER = ("solve", "rsa", "prng", "crack", "jwt", "corpus", "help")
+_COMMAND_ORDER = (
+    "solve",
+    "rsa",
+    "prng",
+    "crack",
+    "jwt",
+    "corpus",
+    "call",
+    "functions",
+    "help",
+)
 _COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
     "solve": ("s",),
     "rsa": ("r",),
@@ -65,6 +76,8 @@ _COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
     "crack": ("c",),
     "jwt": ("j",),
     "corpus": ("co",),
+    "call": ("x", "invoke"),
+    "functions": ("fn", "f", "api"),
     "help": ("h",),
 }
 _ALIAS_TO_COMMAND = {
@@ -128,6 +141,24 @@ _COMMAND_INFO: dict[str, _CommandInfo] = {
             "ferm corpus --filter rsa --strict",
         ),
     ),
+    "call": _CommandInfo(
+        "Call any public library function",
+        (
+            "ferm call numtheory.modinv --a 17 --m 3120",
+            "ferm call aes.cbc_encrypt --plaintext hello --key 00010203...",
+            "ferm call rsa.fermat_factor 1022117 --json",
+            "ferm call ecc.smart_attack --args-json @challenge.json",
+        ),
+    ),
+    "functions": _CommandInfo(
+        "List and search callable library functions",
+        (
+            "ferm functions",
+            "ferm functions rsa",
+            "ferm functions --module ecc --signatures",
+            "ferm functions --json",
+        ),
+    ),
     "help": _CommandInfo(
         "Show help for a command, topic or every flag",
         (
@@ -148,6 +179,8 @@ _TOPICS: dict[str, str] = {
 _QUICK_START = (
     "ferm solve challenge.txt",
     "ferm rsa --n 3233 --e 17 --c 2790",
+    "ferm functions rsa",
+    "ferm call numtheory.modinv --a 17 --m 3120",
     "ferm help flags",
 )
 
@@ -260,7 +293,7 @@ def _action_display(action: argparse.Action) -> str:
 
 def _positional_display(action: argparse.Action) -> str:
     metavar = action.metavar or action.dest.upper().replace("_", "-")
-    if action.nargs in ("*", "+"):
+    if action.nargs in ("*", "+", argparse.REMAINDER):
         return f"{metavar} ..."
     if action.nargs == "?":
         return f"[{metavar}]"
@@ -331,6 +364,8 @@ def _usage_chunks(parser: argparse.ArgumentParser) -> list[str]:
             option = action.option_strings[0]
             chunk = f"{option}{_action_metavar(action)}"
             chunks.append(chunk if action.required else f"[{chunk}]")
+        elif action.nargs == argparse.REMAINDER:
+            chunks.append(f"[{_positional_display(action)}]")
         else:
             chunks.append(_positional_display(action))
     return chunks
@@ -1253,6 +1288,289 @@ def _cmd_corpus(args: argparse.Namespace) -> int:
     return 0 if (result.strict_ok if args.strict else result.ok) else 1
 
 
+def _render_function_help(spec: api.FunctionSpec, width: int) -> str:
+    lines = [f"{GRAPE} {spec.name}", ""]
+    if spec.summary:
+        lines.extend([textwrap.fill(spec.summary, width=width), ""])
+    lines.extend([f"{GRAPE} Usage", f"  ferm call {spec.name} [options]", ""])
+    rows: list[tuple[str, str]] = []
+    for parameter in spec.parameters:
+        flag = "--" + parameter.name.replace("_", "-")
+        if parameter.annotation is bool:
+            flag += " / " + "--no-" + parameter.name.replace("_", "-")
+        else:
+            flag += " VALUE"
+        if parameter.kind == "var_positional":
+            flag += " ..."
+        if parameter.callback and parameter.required:
+            flag += "  [callback]"
+        detail = parameter.annotation_text
+        if parameter.has_default:
+            detail += f" (default: {parameter.default!r})"
+        if parameter.description:
+            detail += f" - {parameter.description}"
+        rows.append((flag, detail))
+    lines.extend([f"{GRAPE} Parameters", _format_rows(rows, width)])
+    lines.extend(
+        [
+            "",
+            f"{GRAPE} Values",
+            "  hex:0011ff   hexadecimal bytes",
+            "  b64:...      base64 bytes",
+            "  str:...      literal text",
+            "  @path        read a file",
+            "  json:...     structured JSON",
+            "",
+            f"{GRAPE} Examples",
+            f"  ferm call {spec.name} --help",
+            f"  ferm functions {spec.module}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _load_json_argument(text: str) -> Any:
+    if text.startswith("@") and len(text) > 1:
+        text = Path(text[1:]).expanduser().read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise FermentanylError(f"invalid JSON arguments: {exc}") from exc
+
+
+def _parse_call_arguments(
+    spec: api.FunctionSpec, tokens: Sequence[str]
+) -> tuple[list[str], dict[str, Any], dict[str, Any]]:
+    positional: list[str] = []
+    options: dict[str, Any] = {}
+    control: dict[str, Any] = {
+        "json": False,
+        "raw": False,
+        "help": False,
+        "output": None,
+    }
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            positional.extend(tokens[index + 1 :])
+            break
+        if token in ("-h", "--help"):
+            control["help"] = True
+            index += 1
+            continue
+        if token in ("-j", "--json"):
+            control["json"] = True
+            index += 1
+            continue
+        if token in ("-r", "--raw"):
+            control["raw"] = True
+            index += 1
+            continue
+        if token in ("-o", "--output"):
+            if index + 1 >= len(tokens):
+                raise FermentanylError("--output needs a path")
+            control["output"] = Path(tokens[index + 1]).expanduser()
+            index += 2
+            continue
+        if token.startswith("--output="):
+            control["output"] = Path(token.split("=", 1)[1]).expanduser()
+            index += 1
+            continue
+        if token == "--args-json" or token.startswith("--args-json="):
+            if token == "--args-json":
+                if index + 1 >= len(tokens):
+                    raise FermentanylError("--args-json needs a JSON object or @file")
+                payload = _load_json_argument(tokens[index + 1])
+                index += 2
+            else:
+                payload = _load_json_argument(token.split("=", 1)[1])
+                index += 1
+            if not isinstance(payload, dict):
+                raise FermentanylError("--args-json must contain a JSON object")
+            options.update(payload)
+            continue
+        if token.startswith("--"):
+            name, separator, inline = token[2:].partition("=")
+            negated = False
+            try:
+                parameter = spec.find_parameter(name)
+            except FermentanylError:
+                if not name.startswith("no-"):
+                    raise
+                parameter = spec.find_parameter(name[3:])
+                negated = True
+            if parameter.annotation is bool and (negated or separator):
+                if negated:
+                    options[parameter.name] = False
+                else:
+                    options[parameter.name] = inline
+                index += 1
+                continue
+            if parameter.annotation is bool and not separator:
+                if index + 1 < len(tokens) and tokens[index + 1].lower() in {
+                    "true",
+                    "false",
+                    "yes",
+                    "no",
+                    "on",
+                    "off",
+                    "1",
+                    "0",
+                }:
+                    options[parameter.name] = tokens[index + 1]
+                    index += 2
+                else:
+                    options[parameter.name] = True
+                    index += 1
+                continue
+            if separator:
+                value = inline
+            else:
+                if index + 1 >= len(tokens):
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} needs a value"
+                    )
+                value = tokens[index + 1]
+                if value.startswith("--"):
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} needs a value"
+                    )
+                index += 1
+            if parameter.name in options:
+                if not parameter.sequence:
+                    raise FermentanylError(
+                        f"--{parameter.name.replace('_', '-')} was given more than once"
+                    )
+                existing = options[parameter.name]
+                if isinstance(existing, list):
+                    existing.append(value)
+                else:
+                    options[parameter.name] = [existing, value]
+            else:
+                options[parameter.name] = value
+            index += 1
+            continue
+        if (
+            token.startswith("-")
+            and token != "-"
+            and re.fullmatch(r"-\d+(?:\.\d+)?", token) is None
+        ):
+            raise FermentanylError(f"unknown option {token!r}; use --name")
+        positional.append(token)
+        index += 1
+    return positional, options, control
+
+
+def _write_result(value: Any, path: Path) -> None:
+    if isinstance(value, bytes | bytearray | memoryview):
+        data = bytes(value)
+        if str(path) == "-":
+            sys.stdout.buffer.write(data)
+        else:
+            path.write_bytes(data)
+        return
+    text = api.format_result(value)
+    if str(path) == "-":
+        sys.stdout.write(text)
+        if not text.endswith("\n"):
+            sys.stdout.write("\n")
+    else:
+        path.write_text(text + ("" if text.endswith("\n") else "\n"), encoding="utf-8")
+
+
+def _cmd_call(args: argparse.Namespace) -> int:
+    if not args.name:
+        print(f"{GRAPE} usage: ferm call <module.function> [options]")
+        print(f"{GRAPE} hint: run `ferm functions` to list functions.")
+        return 2
+    spec = api.resolve(args.name)
+    positional, options, control = _parse_call_arguments(spec, args.values)
+    if control["help"]:
+        print(_render_function_help(spec, _terminal_width()))
+        return 0
+
+    result = api.call(spec, positional, options)
+    truncated = False
+    if isinstance(result, Iterator):
+        items = list(itertools.islice(result, 1000))
+        truncated = next(result, None) is not None
+        result = items
+    if truncated:
+        print(f"{GRAPE} note: output truncated to 1000 items", file=sys.stderr)
+
+    json_output = args.json or control["json"]
+    raw_output = args.raw or control["raw"]
+    output = args.output or control["output"]
+    if output is not None:
+        if json_output:
+            payload = {"function": spec.name, "result": api.to_jsonable(result)}
+            text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+            if str(output) == "-":
+                sys.stdout.write(text)
+            else:
+                output.write_text(text, encoding="utf-8")
+        else:
+            _write_result(result, output)
+        return 0
+
+    if json_output:
+        payload = {"function": spec.name, "result": api.to_jsonable(result)}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    elif raw_output:
+        if isinstance(result, bytes | bytearray | memoryview):
+            sys.stdout.buffer.write(bytes(result))
+        elif isinstance(result, str):
+            sys.stdout.write(result)
+        else:
+            raise FermentanylError(
+                "--raw needs a bytes or text result; use --json for structured data"
+            )
+    else:
+        print(f"{GRAPE} {spec.name}: {api.format_result(result)}")
+    return 0 if result is not None else 1
+
+
+def _cmd_functions(args: argparse.Namespace) -> int:
+    module = args.module
+    query = args.query
+    if module is None and query in api.modules():
+        module, query = query, None
+    specs = list(api.catalogue(module=module, query=query))
+    if args.callbacks:
+        specs = [spec for spec in specs if spec.requires_callback]
+    if args.json:
+        payload = {"functions": [spec.as_dict() for spec in specs]}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if specs else 1
+
+    width = _terminal_width()
+    lines = [f"{GRAPE} fermentanyl API ({len(specs)} functions)", ""]
+    for module_name in api.modules():
+        group = [spec for spec in specs if spec.module == module_name]
+        if not group:
+            continue
+        lines.append(f"{GRAPE} {module_name} ({len(group)})")
+        rows: list[tuple[str, str]] = []
+        for spec in group:
+            label = spec.signature if args.signatures else spec.name
+            if spec.requires_callback:
+                label += "  [callback]"
+            rows.append((label, spec.summary))
+        lines.extend([_format_rows(rows, width), ""])
+    if not specs:
+        lines.append("  (none)")
+    lines.extend(
+        [
+            f"{GRAPE} Tips",
+            "  ferm call <function> --help   show parameters and value formats",
+            "  ferm functions --json         machine-readable catalogue",
+        ]
+    )
+    print("\n".join(lines))
+    return 0 if specs else 1
+
+
 def _cmd_help(args: argparse.Namespace) -> int:
     parser = build_parser()
     topic = args.topic
@@ -1650,6 +1968,70 @@ def build_parser() -> argparse.ArgumentParser:
     )
     corpus_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     corpus_parser.set_defaults(handler=_cmd_corpus)
+
+    call_parser = subparsers.add_parser(
+        "call",
+        aliases=list(_COMMAND_ALIASES["call"]),
+        help="call any public library function",
+        description=(
+            "Call any public library function by name.  Values accept hex:, "
+            "b64:, str:, @file and json: prefixes, and any unambiguous "
+            "--parameter prefix works."
+        ),
+    )
+    call_parser.add_argument(
+        "name",
+        nargs="?",
+        help="module.function, or a function name that is unique",
+    )
+    call_parser.add_argument(
+        "values",
+        nargs=argparse.REMAINDER,
+        help="positional values and --parameter options",
+    )
+    call_parser.add_argument(
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
+    )
+    call_parser.add_argument(
+        "-r",
+        "--raw",
+        action="store_true",
+        help="write a bytes or text result to standard output without decoration",
+    )
+    call_parser.add_argument(
+        "-o", "--output", type=Path, default=None, help="write the result to a file"
+    )
+    call_parser.set_defaults(handler=_cmd_call)
+
+    functions_parser = subparsers.add_parser(
+        "functions",
+        aliases=list(_COMMAND_ALIASES["functions"]),
+        help="list and search callable library functions",
+        description=(
+            "List every public function exposed by `ferm call`, optionally "
+            "filtered by module, name or summary."
+        ),
+    )
+    functions_parser.add_argument(
+        "query", nargs="?", default=None, help="filter by name or summary text"
+    )
+    functions_parser.add_argument(
+        "-m", "--module", default=None, help="only functions from this module"
+    )
+    functions_parser.add_argument(
+        "-s",
+        "--signatures",
+        action="store_true",
+        help="show full signatures instead of names",
+    )
+    functions_parser.add_argument(
+        "-c",
+        "--callbacks",
+        action="store_true",
+        help="only functions that need a Python callback",
+    )
+    functions_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    functions_parser.set_defaults(handler=_cmd_functions)
 
     help_parser = subparsers.add_parser(
         "help",

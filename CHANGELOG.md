@@ -17,6 +17,14 @@ All notable changes to this project are documented here. The format is based on
   `ferm help flags`; ambiguous prefixes report their candidates.
 - `ferm` with no arguments prints the overview instead of a usage error, and
   `ferm --help`/`ferm <command> --help` use the rich help renderer.
+- `ferm functions` lists and searches every public library function, with
+  `--module`, `--signatures`, `--callbacks` and `--json` filters.
+- `ferm call <module.function>` invokes almost the whole Python API, with
+  positional or `--name` arguments, unambiguous parameter prefixes,
+  `hex:`/`b64:`/`str:`/`@file`/`json:` values, `--args-json`, `--raw`,
+  `--json` and `--output`.
+- New `fermentanyl.api` module: function catalogue, name resolution, value
+  parsing and JSON-safe result serialisation.
 
 ### Changed
 
