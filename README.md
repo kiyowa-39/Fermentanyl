@@ -220,6 +220,9 @@ Installing the package creates `ferm`, a small front end for triage and the
 registered attacks:
 
 ```bash
+ferm help
+ferm help rsa
+ferm help flags
 ferm solve challenge.txt
 ferm solve challenge.txt --json --explain
 ferm rsa --n 3233 --e 17 --c 2790
@@ -232,6 +235,12 @@ ferm jwt eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.c2ln --wordlist secrets.txt
 ferm corpus --list
 ferm corpus --filter rsa
 ```
+
+`ferm help` gives an overview, `ferm help <command>` documents one command, and
+`ferm help flags` lists every flag with its short aliases and shortest
+unambiguous prefix. Any unambiguous prefix works (`--v` is `--verbose`), and
+commands have aliases (`ferm r` is `ferm rsa`). The CLI uses 🍇 as its only
+emoji.
 
 `ferm rsa` runs matching registry attacks cheapest-first, verifies their results
 and records skipped optional dependencies. `--timeout` and `--budget` enforce

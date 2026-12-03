@@ -1,5 +1,10 @@
 import json
+import unicodedata
+from pathlib import Path
 
+import pytest
+
+import fermentanyl.cli as cli
 from fermentanyl.cli import main, run_attacks
 from fermentanyl.errors import AttackTimeout
 from fermentanyl.results import Budget
@@ -212,3 +217,115 @@ def test_jwt_cli_crack_and_forge_none(tmp_path, capsys):
     assert main(["jwt", token, "--forge-none", "--json"]) == 0
     forged = json.loads(capsys.readouterr().out)["result"]
     assert forged.endswith(".")
+
+
+def test_help_overview_and_no_command(capsys):
+    assert main(["help"]) == 0
+    output = capsys.readouterr().out
+    assert "🍇 fermentanyl" in output
+    assert "ferm help flags" in output
+    assert "solve (s)" in output
+
+    assert main([]) == 0
+    assert "ferm help flags" in capsys.readouterr().out
+
+
+def test_help_for_a_command(capsys):
+    assert main(["help", "rsa"]) == 0
+    output = capsys.readouterr().out
+    assert "🍇 ferm rsa" in output
+    assert "--verbose" in output
+    assert "(--v)" in output
+    assert "ferm rsa --n 3233 --e 17 --c 2790" in output
+
+
+def test_help_flags_lists_short_forms(capsys):
+    assert main(["help", "flags"]) == 0
+    output = capsys.readouterr().out
+    assert "flag reference" in output
+    assert "--verbose" in output
+    assert "(--v)" in output
+    assert "--json" in output
+    assert "(--js)" in output
+    assert "unambiguous" in output
+
+
+def test_help_topics_and_json(capsys):
+    assert main(["help", "attacks"]) == 0
+    assert "fermat_factor" in capsys.readouterr().out
+
+    assert main(["help", "examples"]) == 0
+    assert "Recipes" in capsys.readouterr().out
+
+    assert main(["help", "flags", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["abbreviation"]
+    rsa = next(
+        section for section in payload["sections"] if section["command"] == "rsa"
+    )
+    verbose = next(
+        option for option in rsa["options"] if "--verbose" in option["flags"]
+    )
+    assert verbose["prefix"] == "--v"
+
+    assert main(["help", "rsa", "--json"]) == 0
+    command = json.loads(capsys.readouterr().out)
+    assert command["command"] == "rsa"
+    assert any(option["display"] == "-n, --n N" for option in command["options"])
+
+
+def test_help_unknown_topic_suggests(capsys):
+    assert main(["help", "flgas"]) == 2
+    error = capsys.readouterr().err
+    assert "unknown help topic" in error
+    assert "flags" in error
+
+
+def test_help_aliases_and_builtin_help(capsys):
+    assert main(["h", "flags"]) == 0
+    assert "flag reference" in capsys.readouterr().out
+
+    assert main(["rsa", "--help"]) == 0
+    output = capsys.readouterr().out
+    assert "🍇 ferm rsa" in output
+    assert "Examples" in output
+
+
+def test_long_flags_accept_unambiguous_prefixes(capsys):
+    modulus = 1009 * 1013
+    assert main(["rsa", "--n", str(modulus), "--v"]) == 0
+    assert "fermat_factor" in capsys.readouterr().out
+
+    assert main(["rsa", "--n", str(modulus), "--verb"]) == 0
+    assert "fermat_factor" in capsys.readouterr().out
+
+    assert main(["rsa", "--n", str(modulus), "--js"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["attack"] == "fermat_factor"
+
+    assert main(["rsa", "--n", str(modulus), "--j"]) == 2
+    assert "ambiguous option" in capsys.readouterr().err
+
+
+def test_short_flag_aliases(capsys):
+    modulus = 1009 * 1013
+    assert main(["r", "--n", str(modulus), "-v"]) == 0
+    assert "fermat_factor" in capsys.readouterr().out
+
+    assert main(["r", "--n", str(modulus), "-j"]) == 0
+    assert json.loads(capsys.readouterr().out)["attack"] == "fermat_factor"
+
+
+def test_cli_uses_only_grape_emoji():
+    source = Path(cli.__file__).read_text(encoding="utf-8")
+    emojis = {char for char in source if unicodedata.category(char) == "So"}
+    assert emojis == {"🍇"}
+
+
+def test_help_parser_errors_are_grape_branded(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.build_parser().parse_args(["rsa", "--n", "15", "--verboze"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "🍇" in error
+    assert "--verbose" in error

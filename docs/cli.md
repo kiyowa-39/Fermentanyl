@@ -8,6 +8,30 @@ pip install -e .
 ferm --version
 ```
 
+## Help and flag shortcuts
+
+```bash
+ferm help                  # overview, commands and quick start
+ferm help rsa              # one command's options and examples
+ferm help flags            # every flag, alias and shortest prefix
+ferm help attacks          # registry catalogue with optional dependencies
+ferm help examples         # recipes grouped by command
+ferm help flags --json     # machine-readable help
+```
+
+Every long flag accepts any unambiguous prefix, so `--v` and `--verbose` are
+the same flag. Ambiguous prefixes are rejected with the candidate list, for
+example `--j` in `ferm rsa` matches both `--jobs` and `--json`; use `--jo` or
+`--js` instead. Common flags also have short aliases such as `-j`/`--json`,
+`-v`/`--verbose`, `-w`/`--jobs` and `-t`/`--timeout`.
+
+Commands have short aliases too: `s` (solve), `r` (rsa), `p` (prng), `c`
+(crack), `j` (jwt), `co` (corpus) and `h` (help). For example, `ferm r --n 3233`
+runs the RSA sweep.
+
+The front end uses 🍇 as its only emoji: section headings and result markers are
+grape-branded so the output stays consistent in terminals and logs.
+
 ## Triage a file
 
 ```bash
@@ -40,15 +64,18 @@ pair; repeated `--n` and `--c` supply the moduli and ciphertexts for Håstad.
 
 Options:
 
-| Option | Meaning |
-| --- | --- |
-| `--timeout SECONDS` | Per-attack limit. With `--jobs > 1` it becomes the batch deadline. |
-| `--budget SECONDS` | Total limit for the whole sweep. |
-| `--jobs N` | Run attacks in `N` worker processes. |
-| `--max-cost COST` | `cheap`, `moderate` or `expensive`. |
-| `--json` | Emit the `AttackResult` dictionary, including every attempt. |
-| `--verbose` | Show every attempt, including failures and skips. |
-| `--explain` | Show the matching catalogue and why each attack ran or was skipped. |
+| Option | Short | Meaning |
+| --- | --- | --- |
+| `--n INT` | `-n` | Modulus; repeat for Håstad broadcast. |
+| `--e INT` | `-e` | Public exponent. |
+| `--c INT` | `-c` | Ciphertext; repeat for Håstad broadcast. |
+| `--timeout SECONDS` | `-t` | Per-attack limit. With `--jobs > 1` it becomes the batch deadline. |
+| `--budget SECONDS` | `-b` | Total limit for the whole sweep. |
+| `--jobs N` | `-w` | Run attacks in `N` worker processes. |
+| `--max-cost COST` | `-m` | `cheap`, `moderate` or `expensive`. |
+| `--json` | `-j` | Emit the `AttackResult` dictionary, including every attempt. |
+| `--verbose` | `-v` | Show every attempt, including failures and skips. |
+| `--explain` | `-x` | Show the matching catalogue and why each attack ran or was skipped. |
 
 `--json --explain` adds a `catalogue` list to the JSON object. The exit status is
 `0` when an attack succeeded, `1` when nothing worked and `2` for a usage or

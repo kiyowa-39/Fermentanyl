@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `ferm help`, `ferm help <command>`, `ferm help flags`, `ferm help attacks`
+  and `ferm help examples`, with `--json` output for scripting.
+- Grape-branded help and result output. 🍇 is the only emoji the CLI prints.
+- Short aliases for common flags (`-j/--json`, `-v/--verbose`, `-w/--jobs`,
+  `-t/--timeout`, ...) and for commands (`s`, `r`, `p`, `c`, `j`, `co`, `h`).
+- Unambiguous long-flag prefixes are documented and surfaced in
+  `ferm help flags`; ambiguous prefixes report their candidates.
+- `ferm` with no arguments prints the overview instead of a usage error, and
+  `ferm --help`/`ferm <command> --help` use the rich help renderer.
+
+### Changed
+
+- CLI usage errors now carry grape-branded hints, typo suggestions and the
+  relevant subcommand usage.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
