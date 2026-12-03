@@ -35,13 +35,13 @@ From a clean, up-to-date `main` checkout:
 ```bash
 git switch main
 git pull --ff-only
-python scripts/release.py --bump patch     # 0.2.0 -> 0.2.1
+python scripts/release.py --bump patch     # 0.3.5 -> 0.3.6
 ```
 
 An explicit version works too:
 
 ```bash
-python scripts/release.py 0.3.0
+python scripts/release.py 0.4.0
 ```
 
 The script:
