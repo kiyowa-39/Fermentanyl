@@ -299,6 +299,88 @@
       "solver": "solve.py",
       "timeout": 30.0,
       "title": "Diffie-Hellman small-subgroup attack"
+    },
+    {
+      "category": "rsa",
+      "description": "Classify moduli with roca_detect; the vulnerable bits spell the flag.",
+      "difficulty": "medium",
+      "expected": "flag{roca_fingerprint_10110010}",
+      "id": "rsa-roca-fingerprint",
+      "inspired_by": "CVE-2017-15361 (ROCA) detection tools and key-triage CTF tasks",
+      "requires": [],
+      "solver": "solve.py",
+      "timeout": 30.0,
+      "title": "ROCA fingerprint triage"
+    },
+    {
+      "category": "rsa",
+      "description": "A ROCA prime's generator residue is leaked; Coppersmith recovers the missing high bits.",
+      "difficulty": "hard",
+      "expected": "flag{roca_residue_leak}",
+      "id": "rsa-roca-coppersmith",
+      "inspired_by": "CVE-2017-15361 (ROCA) factorisation and Coppersmith partial-key attacks",
+      "requires": [
+        "fpylll"
+      ],
+      "solver": "solve.py",
+      "timeout": 120.0,
+      "title": "ROCA residue Coppersmith factorisation"
+    },
+    {
+      "category": "rsa",
+      "description": "d is too large for Wiener but below n**0.292; the lattice finds it.",
+      "difficulty": "hard",
+      "expected": "flag{boneh_durfee_small_d}",
+      "id": "rsa-boneh-durfee",
+      "inspired_by": "Boneh-Durfee and Herrmann-May small-d attacks (CTF RSA tasks)",
+      "requires": [
+        "fpylll"
+      ],
+      "solver": "solve.py",
+      "timeout": 120.0,
+      "title": "Boneh-Durfee small private exponent"
+    },
+    {
+      "category": "rsa",
+      "description": "One prime is small enough for ECM to split the modulus.",
+      "difficulty": "medium",
+      "expected": "flag{ecm_finds_the_small_factor}",
+      "id": "rsa-ecm-factor",
+      "inspired_by": "ECM/qsieve factorisation CTF tasks for unbalanced RSA keys",
+      "requires": [
+        "flint"
+      ],
+      "solver": "solve.py",
+      "timeout": 60.0,
+      "title": "ECM factorisation of an unbalanced modulus"
+    },
+    {
+      "category": "aes",
+      "description": "Recover the GHASH key from two records, forge a tag and decrypt a target.",
+      "difficulty": "hard",
+      "expected": "flag{gcm_forge_tag_reuse_attack}",
+      "id": "aes-gcm-tag-forgery",
+      "inspired_by": "The GCM 'forbidden attack' (nonce-reuse tag forgery) CTF tasks",
+      "requires": [
+        "galois"
+      ],
+      "solver": "solve.py",
+      "timeout": 120.0,
+      "title": "GCM tag forgery under nonce reuse"
+    },
+    {
+      "category": "prng",
+      "description": "Recover the 128-bit state from six outputs with z3 and decrypt the flag.",
+      "difficulty": "medium",
+      "expected": "flag{xorshift128plus_state_recovered}",
+      "id": "prng-xorshift128plus",
+      "inspired_by": "xorshift128+ prediction tasks (V8/Math.random-style PRNG bugs)",
+      "requires": [
+        "z3"
+      ],
+      "solver": "solve.py",
+      "timeout": 60.0,
+      "title": "xorshift128+ state recovery"
     }
   ],
   "description": "Deterministic CTF-style regression corpus. Fixtures are generated recreations inspired by public challenge families; no third-party challenge files are copied.",

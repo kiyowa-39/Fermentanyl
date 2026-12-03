@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sympy import nextprime
+from sympy import isprime, nextprime
 
 from fermentanyl import (
     aes,
@@ -30,6 +30,7 @@ from fermentanyl import (
     hashes,
     lfsr,
     prng,
+    rsa,
     secretsharing,
     utils,
 )
@@ -58,6 +59,25 @@ def _write(case_id: str, files: dict[str, str | bytes]) -> None:
 
 def _prime(bits: int, offset: int = 0) -> int:
     return int(nextprime((1 << (bits - 1)) + offset))
+
+
+# ROCA (CVE-2017-15361) primes satisfy p = k*M + 65537**a (mod M), where M is
+# the product of the small primes used by the Infineon key generator.
+_ROCA_PRIMES = (3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59)
+_ROCA_M = 1
+for _prime_value in _ROCA_PRIMES:
+    _ROCA_M *= _prime_value
+
+
+def _roca_prime(bits: int, exponent: int, offset: int = 0) -> int:
+    """Find a prime ``k * M + 65537**exponent (mod M)`` with the given size."""
+    residue = pow(65537, exponent, _ROCA_M)
+    multiplier = (1 << (bits - _ROCA_M.bit_length())) + offset
+    while True:
+        candidate = multiplier * _ROCA_M + residue
+        if isprime(candidate):
+            return int(candidate)
+        multiplier += 1
 
 
 def _add(
@@ -727,6 +747,207 @@ def build_dh_case() -> None:
     )
 
 
+def build_roca_case() -> None:
+    """Triage a batch of moduli for the Infineon ROCA fingerprint."""
+    pattern = (True, False, True, True, False, False, True, False)
+    moduli: list[str] = []
+    for index, vulnerable in enumerate(pattern):
+        if vulnerable:
+            p = _roca_prime(128, 7 + 2 * index, 1_000 * index)
+            q = _roca_prime(128, 8 + 2 * index, 1_000 * index + 500)
+        else:
+            p = _prime(128, 10_000 + index * 997)
+            q = _prime(128, 500_000 + index * 7_919)
+        modulus = p * q
+        assert rsa.roca_detect(modulus) == vulnerable
+        moduli.append(str(modulus))
+    bits = "".join("1" if vulnerable else "0" for vulnerable in pattern)
+    flag = _flag(f"roca_fingerprint_{bits}")
+    _add(
+        "rsa-roca-fingerprint",
+        title="ROCA fingerprint triage",
+        category="rsa",
+        difficulty="medium",
+        expected=flag,
+        description=(
+            "Classify moduli with roca_detect; the vulnerable bits spell the flag."
+        ),
+        inspired_by="CVE-2017-15361 (ROCA) detection tools and key-triage CTF tasks",
+        files={"challenge.json": _json({"moduli": moduli})},
+    )
+
+
+def build_roca_coppersmith_case() -> None:
+    flag = _flag("roca_residue_leak")
+    exponent = 7
+    p = _roca_prime(120, exponent, 0)
+    q = _roca_prime(120, 11, 100)
+    n = p * q
+    residue = pow(65537, exponent, _ROCA_M)
+    e = 65_537
+    d = pow(e, -1, (p - 1) * (q - 1))
+    m = int.from_bytes(flag.encode(), "big")
+    assert (
+        m < n
+        and p % _ROCA_M == residue
+        and rsa.roca_detect(n)
+        and pow(pow(m, e, n), d, n) == m
+    )
+    bound_bits = ((p - residue) // _ROCA_M).bit_length() + 2
+    _add(
+        "rsa-roca-coppersmith",
+        title="ROCA residue Coppersmith factorisation",
+        category="rsa",
+        difficulty="hard",
+        expected=flag,
+        description=(
+            "A ROCA prime's generator residue is leaked; Coppersmith recovers the "
+            "missing high bits."
+        ),
+        inspired_by=(
+            "CVE-2017-15361 (ROCA) factorisation and Coppersmith partial-key attacks"
+        ),
+        files={
+            "challenge.json": _json(
+                {
+                    "n": str(n),
+                    "e": e,
+                    "c": str(pow(m, e, n)),
+                    "M": str(_ROCA_M),
+                    "residue": str(residue),
+                    "bound_bits": bound_bits,
+                }
+            )
+        },
+        timeout=120.0,
+        requires=("fpylll",),
+    )
+
+
+def build_boneh_durfee_case() -> None:
+    flag = _flag("boneh_durfee_small_d")
+    p = 312437100746669997153832995839991980293
+    q = 252015105785963072604322942857460246933
+    n = p * q
+    e = 33856501974879793274343004449026532961645376003038946128714103153311676754397
+    phi = (p - 1) * (q - 1)
+    d = pow(e, -1, phi)
+    m = int.from_bytes(flag.encode(), "big")
+    assert m < n and pow(pow(m, e, n), d, n) == m
+    _add(
+        "rsa-boneh-durfee",
+        title="Boneh-Durfee small private exponent",
+        category="rsa",
+        difficulty="hard",
+        expected=flag,
+        description=(
+            "d is too large for Wiener but below n**0.292; the lattice finds it."
+        ),
+        inspired_by="Boneh-Durfee and Herrmann-May small-d attacks (CTF RSA tasks)",
+        files={
+            "challenge.json": _json({"n": str(n), "e": str(e), "c": str(pow(m, e, n))})
+        },
+        timeout=120.0,
+        requires=("fpylll",),
+    )
+
+
+def build_ecm_case() -> None:
+    flag = _flag("ecm_finds_the_small_factor")
+    p = _prime(40, 12_345)
+    q = _prime(256, 54_321)
+    n = p * q
+    e = 65_537
+    phi = (p - 1) * (q - 1)
+    d = pow(e, -1, phi)
+    m = int.from_bytes(flag.encode(), "big")
+    assert m < n and pow(pow(m, e, n), d, n) == m
+    _add(
+        "rsa-ecm-factor",
+        title="ECM factorisation of an unbalanced modulus",
+        category="rsa",
+        difficulty="medium",
+        expected=flag,
+        description="One prime is small enough for ECM to split the modulus.",
+        inspired_by="ECM/qsieve factorisation CTF tasks for unbalanced RSA keys",
+        files={"challenge.json": _json({"n": str(n), "e": e, "c": str(pow(m, e, n))})},
+        timeout=60.0,
+        requires=("flint",),
+    )
+
+
+def build_gcm_case() -> None:
+    flag = _flag("gcm_forge_tag_reuse_attack")
+    key = b"0123456789abcdef"
+    nonce = b"123456789012"
+    known = (b"known-plaintext-under-the-reused-nonce!!")[: len(flag)]
+    records = []
+    for plaintext, aad in ((b"A" * 16, b"hdr"), (known, b"hdr")):
+        _, ciphertext, tag = aes.gcm_encrypt(plaintext, key, nonce, aad=aad)
+        records.append(
+            {
+                "aad": aad.decode(),
+                "ciphertext": ciphertext.hex(),
+                "tag": tag.hex(),
+            }
+        )
+    _, target, _ = aes.gcm_encrypt(flag, key, nonce, aad=b"target")
+    _add(
+        "aes-gcm-tag-forgery",
+        title="GCM tag forgery under nonce reuse",
+        category="aes",
+        difficulty="hard",
+        expected=flag,
+        description=(
+            "Recover the GHASH key from two records, forge a tag and decrypt a target."
+        ),
+        inspired_by="The GCM 'forbidden attack' (nonce-reuse tag forgery) CTF tasks",
+        files={
+            "challenge.json": _json(
+                {
+                    "records": records,
+                    "known": known.decode(),
+                    "target_aad": "target",
+                    "target_ciphertext": target.hex(),
+                }
+            )
+        },
+        timeout=120.0,
+        requires=("galois",),
+    )
+
+
+def build_xorshift_case() -> None:
+    flag = _flag("xorshift128plus_state_recovered")
+    state = (0x0123456789ABCDEF, 0xFEDCBA9876543210)
+    outputs = prng.xorshift128plus_next(state, 6)
+    key = hashlib.sha256(f"{state[0]}:{state[1]}".encode()).digest()[:16]
+    nonce = b"xorshift128+"
+    ciphertext = aes.ctr_encrypt(flag, key, nonce)
+    _add(
+        "prng-xorshift128plus",
+        title="xorshift128+ state recovery",
+        category="prng",
+        difficulty="medium",
+        expected=flag,
+        description=(
+            "Recover the 128-bit state from six outputs with z3 and decrypt the flag."
+        ),
+        inspired_by="xorshift128+ prediction tasks (V8/Math.random-style PRNG bugs)",
+        files={
+            "challenge.json": _json(
+                {
+                    "outputs": outputs,
+                    "nonce": nonce.hex(),
+                    "ciphertext": ciphertext.hex(),
+                }
+            )
+        },
+        timeout=60.0,
+        requires=("z3",),
+    )
+
+
 def main() -> int:
     CASES.mkdir(parents=True, exist_ok=True)
     build_rsa_cases()
@@ -743,6 +964,12 @@ def main() -> int:
     build_crc32_case()
     build_des_case()
     build_dh_case()
+    build_roca_case()
+    build_roca_coppersmith_case()
+    build_boneh_durfee_case()
+    build_ecm_case()
+    build_gcm_case()
+    build_xorshift_case()
     (CORPUS / "manifest.json").write_text(
         _json(
             {

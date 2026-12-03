@@ -55,7 +55,7 @@ def test_default_corpus_dir_points_at_the_checkout(monkeypatch):
 
 def test_manifest_loads_and_flags_are_unique():
     cases = corpus.load_cases(CORPUS_ROOT)
-    assert len(cases) == 25
+    assert len(cases) == 31
     assert len({case.id for case in cases}) == len(cases)
     assert len({case.expected for case in cases}) == len(cases)
     assert all(case.expected.startswith("flag{") for case in cases)
@@ -63,12 +63,40 @@ def test_manifest_loads_and_flags_are_unique():
 
 
 def test_every_bundled_case_passes():
+    cases = corpus.load_cases(CORPUS_ROOT)
     result = corpus.run_corpus(root=CORPUS_ROOT)
-    failures = [item.as_dict() for item in result.results if not item.passed]
-    assert result.strict_ok, failures
-    assert result.passed == len(result.results)
+    failures = [item.as_dict() for item in result.results if item.status == "failed"]
+    assert not failures, failures
+    assert result.ok
     assert result.failed == 0
-    assert result.skipped == 0
+    assert result.passed + result.skipped == len(result.results)
+    results = {item.id: item for item in result.results}
+    for case in cases:
+        if not case.requires:
+            assert results[case.id].passed, results[case.id]
+
+
+def test_optional_cases_are_guarded_by_their_extra():
+    cases = {case.id: case for case in corpus.load_cases(CORPUS_ROOT)}
+    expected = {
+        "rsa-roca-coppersmith": ("fpylll",),
+        "rsa-boneh-durfee": ("fpylll",),
+        "rsa-ecm-factor": ("flint",),
+        "aes-gcm-tag-forgery": ("galois",),
+        "prng-xorshift128plus": ("z3",),
+    }
+    for case_id, modules in expected.items():
+        assert cases[case_id].requires == modules
+
+
+def test_optional_case_skips_when_its_extra_is_missing(monkeypatch):
+    monkeypatch.setattr(corpus, "_module_available", lambda name: False)
+    case = next(
+        item for item in corpus.load_cases(CORPUS_ROOT) if item.id == "rsa-boneh-durfee"
+    )
+    result = corpus.run_case(case)
+    assert result.skipped
+    assert "fpylll" in result.failure
 
 
 def test_filter_cases_matches_metadata():

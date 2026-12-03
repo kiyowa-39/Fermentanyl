@@ -1,6 +1,6 @@
 # Regression corpus
 
-The repository ships a deterministic corpus of 25 small CTF-style challenges.
+The repository ships a deterministic corpus of 31 small CTF-style challenges.
 Each case is a directory under `corpus/cases/` with its own input files and a
 `solve.py` that uses the public API to recover the expected flag. The corpus is
 a development and CI asset, not part of the installed wheel.
@@ -129,19 +129,19 @@ values.
    re-run it; keep the builder deterministic.
 
 Cases that need an optional extra should list it in `requires` and must pass in
-the matching `test-optional` CI job. A case without a `requires` entry must pass
-with the base dependencies only.
+the full-extra CI job, which runs `ferm corpus --strict`. A case without a
+`requires` entry must pass with the base dependencies only.
 
 ## What the corpus covers
 
 | Category | Cases |
 | --- | --- |
-| RSA | close primes, small `e`, Håstad broadcast, Wiener, leaked totient, leaked `dp` |
-| AES | ECB byte-at-a-time, CBC padding oracle, CTR nonce reuse, CBC bit flip |
+| RSA | close primes, small `e`, Håstad broadcast, Wiener, leaked totient, leaked `dp`, ROCA fingerprint triage, ROCA residue Coppersmith, Boneh-Durfee, ECM factorisation |
+| AES | ECB byte-at-a-time, CBC padding oracle, CTR nonce reuse, CBC bit flip, GCM tag forgery |
 | Classical | Caesar, Vigenere |
 | Encodings | Base64/gzip/hex chain |
 | Hashes | SHA-256 length extension, CRC-32 forgery |
-| PRNG | LCG prediction, Java `Random` state recovery |
+| PRNG | LCG prediction, Java `Random` state recovery, xorshift128+ recovery |
 | ECC | ECDSA nonce reuse, Smart's attack |
 | LFSR | Berlekamp-Massey keystream recovery |
 | Secret sharing | Shamir threshold reconstruction |
@@ -149,6 +149,21 @@ with the base dependencies only.
 | JWT | `alg=none` forgery |
 | DES | double-DES meet-in-the-middle |
 | DH | small-subgroup exponent recovery |
+
+Cases that need an optional extra list it in `requires`:
+
+| Case | Extra | Module |
+| --- | --- | --- |
+| `rsa-roca-coppersmith` | `lattice` | `fpylll` |
+| `rsa-boneh-durfee` | `lattice` | `fpylll` |
+| `rsa-ecm-factor` | `flint` | `flint` |
+| `aes-gcm-tag-forgery` | `gcm` | `galois` |
+| `prng-xorshift128plus` | `symbolic` | `z3` |
+
+A missing module turns the case into a skip. The CI corpus job installs the
+full extra set and runs `ferm corpus --strict`, so a skipped optional case is a
+failure there; the base-dependency jobs run without `--strict` and still cover
+the pure-Python cases.
 
 The cases are intentionally small: they are regression tests for the public API
 and for the documented workflows, not a benchmark of the attacks' limits.

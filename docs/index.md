@@ -47,7 +47,7 @@ full function table and installation instructions.
 ## Project
 
 - [Which attack applies?](attacks.md): a triage map from challenge shape to API
-- [Regression corpus](corpus.md): the 25-case `ferm corpus` suite
+- [Regression corpus](corpus.md): the 31-case `ferm corpus` suite
 - [Benchmarks](benchmarks.md): non-gating timing scripts
 - [Docker](docker.md): build and run the `ferm` image
 - [Installation and quickstart](../README.md)

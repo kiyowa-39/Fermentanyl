@@ -52,7 +52,7 @@ jobs:
       - name: Run doctests
         run: pytest --doctest-modules src/fermentanyl
       - name: Run the regression corpus
-        run: ferm corpus --strict
+        run: ferm corpus
 
   corpus:
     name: corpus (${{ matrix.spec }})
@@ -60,7 +60,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spec: ["dev", "dev,fast,flint,symbolic,gcm,lattice"]
+        include:
+          - spec: "dev"
+            strict: ""
+          - spec: "dev,fast,flint,symbolic,gcm,lattice"
+            strict: "--strict"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,7 +74,7 @@ jobs:
       - name: Install package with ${{ matrix.spec }}
         run: python -m pip install -e ".[${{ matrix.spec }}]"
       - name: Run the regression corpus
-        run: ferm corpus --strict
+        run: ferm corpus ${{ matrix.strict }}
       - name: Run the corpus tests
         run: pytest tests/test_corpus.py -q
 
@@ -94,7 +98,7 @@ jobs:
       - name: Build the image
         run: docker build -t fermentanyl .
       - name: Run the corpus inside the image
-        run: docker run --rm fermentanyl corpus --strict
+        run: docker run --rm fermentanyl corpus
 
   test-optional:
     name: optional extras (${{ matrix.spec }})
@@ -116,7 +120,7 @@ jobs:
       - name: Run doctests
         run: pytest --doctest-modules src/fermentanyl
       - name: Run the regression corpus
-        run: ferm corpus --strict
+        run: ferm corpus
 
   native:
     name: native build (${{ matrix.os }})

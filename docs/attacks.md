@@ -161,7 +161,7 @@ command; it never silently skips to a wrong answer.
 
 ## Worked examples
 
-The [regression corpus](corpus.md) contains 25 small challenges that follow
+The [regression corpus](corpus.md) contains 31 small challenges that follow
 these branches end to end. `ferm corpus --list` shows the categories, and each
 case's `solve.py` is a copy-pasteable example of the intended workflow.
 

@@ -251,12 +251,14 @@ find_flags("the answer is CTF{grapes}")
 
 ## Regression corpus
 
-`corpus/` is a deterministic suite of 25 small CTF-style challenges covering
+`corpus/` is a deterministic suite of 31 small CTF-style challenges covering
 RSA, AES, classical ciphers, encodings, hashes, PRNGs, ECC, LFSR, secret sharing,
 XOR, JWT, DES and Diffie-Hellman. Each case ships its input files and a
 `solve.py` that uses the public API to recover the expected flag. The fixtures
 are generated recreations inspired by public challenge families; no third-party
-challenge files are copied.
+challenge files are copied. Cases that need an optional extra declare it in
+`requires`, so they skip cleanly on a base install; the strict CI job installs
+the full extra set and treats a skip as a failure.
 
 ```bash
 ferm corpus                 # run everything
