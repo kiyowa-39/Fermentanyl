@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.3.5"
+__version__ = "0.4.0"
 
 from . import (
     aes,
@@ -15,6 +15,7 @@ from . import (
     decoders,
     des,
     dh,
+    diagnostics,
     ecc,
     extract,
     flags,
@@ -58,6 +59,7 @@ __all__ = [
     "decoders",
     "des",
     "dh",
+    "diagnostics",
     "ecc",
     "extract",
     "flags",

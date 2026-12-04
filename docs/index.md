@@ -23,8 +23,9 @@ full function table and installation instructions.
 | [`bruteforce`](bruteforce.md) | Hashcat-style masks and rules, hashcat/john wrappers, JWT attacks |
 | [`solve`](solve.md) | Heuristic challenge-data triage |
 | [`extract`](extract.md) | RSA material from labelled text, JSON/Base64 JSON, PEM/DER |
+| [`diagnostics`](diagnostics.md) | Version, interpreter, optional-dependency and corpus diagnostics |
 | [`flags`](flags.md) | Flag-prefix and custom-regex extraction |
-| [`cli`](cli.md) | `ferm solve`, `ferm decode`, `ferm flag`, `ferm rsa --file`, `ferm prng`, `ferm crack`, `ferm jwt`, `ferm call`/`ferm functions`, `ferm help`/`ferm help flags`, stdin, JSON/explain output, budgets and parallel sweeps |
+| [`cli`](cli.md) | `ferm solve`, `ferm extract`, `ferm decode`, `ferm flag`, `ferm rsa --file`, `ferm prng`, `ferm crack`, `ferm jwt`, `ferm corpus`, `ferm doctor`, `ferm completion`, `ferm call`/`ferm functions`, `ferm help`/`ferm help flags`, stdin, JSON/explain output, budgets and parallel sweeps |
 | [`api`](api.md) | Function catalogue, `module.function` resolution and command-line value parsing behind `ferm call` |
 | [`errors`](errors.md) | Exception hierarchy, optional-dependency errors and timeout behavior |
 | [`registry`](registry.md) | Attack catalogue: categories, inputs, cost, oracle and dependency flags |

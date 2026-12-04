@@ -107,6 +107,32 @@ forged = aes.ctr_forge(ct, b"role=guest", b"role=admin")
 recover the GHASH authentication key or forge tags; that requires polynomial
 root finding over GF(2**128).
 
+## Poly1305 and ChaCha20-Poly1305
+
+```python
+tag = aes.poly1305(key32, message)
+aes.poly1305_verify(key32, message, tag)
+ct, tag = aes.chacha20_poly1305_encrypt(message, key, nonce, aad=b"hdr")
+aes.chacha20_poly1305_decrypt(ct, tag, key, nonce, aad=b"hdr")
+aes.chacha20_poly1305_nonce_reuse(ct1, ct2)
+```
+
+`poly1305` is a standalone RFC 8439 implementation with the standard test
+vector in its docstring. Reusing a ChaCha20-Poly1305 nonce reuses the keystream,
+so `chacha20_poly1305_nonce_reuse` recovers `plaintext1 XOR plaintext2` (or one
+plaintext when the other is supplied).
+
+If a challenge leaks the one-time Poly1305 key (the first 32 bytes of the
+ChaCha20 block-zero keystream), `chacha20_poly1305_forge_tag` produces a valid
+tag for arbitrary ciphertext and AAD. `chacha20_poly1305_mac_data` exposes the
+exact RFC 8439 MAC framing, and `poly1305_verify` checks a tag in constant time:
+
+```python
+data = aes.chacha20_poly1305_mac_data(aad, forged_ciphertext)
+tag = aes.chacha20_poly1305_forge_tag(forged_ciphertext, leaked_poly_key, aad=aad)
+assert aes.poly1305_verify(leaked_poly_key, data, tag)
+```
+
 ## RC4
 
 ```python
@@ -138,20 +164,6 @@ forged_tag = aes.gcm_forge_tag(records, chosen_ciphertext, aad=b"header")
 Both functions need `galois` (`pip install "fermentanyl[gcm]"`). Recovery takes
 a few seconds because it factors a degree-`n` polynomial over `GF(2**128)`;
 the forged tag is verified with PyCryptodome's GCM implementation.
-
-## Poly1305 and ChaCha20-Poly1305
-
-```python
-tag = aes.poly1305(key32, message)
-ct, tag = aes.chacha20_poly1305_encrypt(message, key, nonce, aad=b"hdr")
-aes.chacha20_poly1305_decrypt(ct, tag, key, nonce, aad=b"hdr")
-aes.chacha20_poly1305_nonce_reuse(ct1, ct2)
-```
-
-`poly1305` is a standalone RFC 8439 implementation with the standard test
-vector in its docstring. Reusing a ChaCha20-Poly1305 nonce reuses the keystream,
-so `chacha20_poly1305_nonce_reuse` recovers `plaintext1 XOR plaintext2` (or one
-plaintext when the other is supplied).
 
 ## Many-time pad crib dragging
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from collections.abc import Callable, Sequence
 
@@ -20,6 +21,8 @@ __all__ = [
     "cbc_padding_oracle",
     "chacha20_poly1305_decrypt",
     "chacha20_poly1305_encrypt",
+    "chacha20_poly1305_forge_tag",
+    "chacha20_poly1305_mac_data",
     "chacha20_poly1305_nonce_reuse",
     "ctr_decrypt",
     "ctr_encrypt",
@@ -42,6 +45,7 @@ __all__ = [
     "pkcs7_pad",
     "pkcs7_unpad",
     "poly1305",
+    "poly1305_verify",
     "rc4",
     "rc4_keystream",
 ]
@@ -987,6 +991,29 @@ def poly1305(key: bytes | str, message: bytes | str) -> bytes:
     return ((accumulator + s) % (1 << 128)).to_bytes(16, "little")
 
 
+def poly1305_verify(key: bytes | str, message: bytes | str, tag: bytes | str) -> bool:
+    """Verify a Poly1305 tag in constant time.
+
+    Args:
+        key: 32-byte one-time key (``r`` then ``s``).
+        message: Message that was authenticated.
+        tag: Candidate 16-byte tag.
+
+    Returns:
+        ``True`` when the tag matches.
+
+    Example:
+        >>> key = bytes(range(32))
+        >>> poly1305_verify(key, b"grapes", poly1305(key, b"grapes"))
+        True
+        >>> poly1305_verify(key, b"grapes", b"\\x00" * 16)
+        False
+    """
+    expected = poly1305(key, message)
+    candidate = to_bytes(tag)
+    return len(candidate) == len(expected) and hmac.compare_digest(expected, candidate)
+
+
 def chacha20_poly1305_encrypt(
     plaintext: bytes | str,
     key: bytes | str,
@@ -1058,6 +1085,80 @@ def chacha20_poly1305_nonce_reuse(
     if len(known) != len(combined):
         raise ValueError("known plaintext must match the ciphertext length")
     return xor_bytes(combined, known)
+
+
+def _pad16(data: bytes) -> bytes:
+    """Pad ``data`` with zero bytes to a multiple of 16."""
+    return data + b"\x00" * (-len(data) % 16)
+
+
+def chacha20_poly1305_mac_data(aad: bytes | str, ciphertext: bytes | str) -> bytes:
+    """Build the exact Poly1305 input used by ChaCha20-Poly1305 (RFC 8439).
+
+    The authenticated data is ``aad || pad16(aad) || ciphertext ||
+    pad16(ciphertext) || le64(len(aad)) || le64(len(ciphertext))``.  This helper
+    is useful when a challenge leaks the one-time Poly1305 key: feed the result
+    to :func:`poly1305` (or use :func:`chacha20_poly1305_forge_tag`) instead of
+    rebuilding the framing by hand.
+
+    Example:
+        >>> data = chacha20_poly1305_mac_data(b"hdr", b"hello")
+        >>> data[:16]
+        b'hdr\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00'
+        >>> data[16:32]
+        b'hello\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00'
+    """
+    raw_aad = to_bytes(aad)
+    raw_ciphertext = to_bytes(ciphertext)
+    return (
+        _pad16(raw_aad)
+        + _pad16(raw_ciphertext)
+        + len(raw_aad).to_bytes(8, "little")
+        + len(raw_ciphertext).to_bytes(8, "little")
+    )
+
+
+def chacha20_poly1305_forge_tag(
+    ciphertext: bytes | str,
+    poly1305_key: bytes | str,
+    *,
+    aad: bytes | str = b"",
+) -> bytes:
+    """Forge a ChaCha20-Poly1305 tag when the one-time Poly1305 key is known.
+
+    In a nonce-reuse challenge the first 32 bytes of the ChaCha20 block-zero
+    keystream authenticate every message.  If those bytes leak (or are recovered
+    by another weakness), this helper produces a valid tag for arbitrary
+    ciphertext and associated data, so a tampered message is accepted by a
+    verifier that reuses the nonce.
+
+    Args:
+        ciphertext: Ciphertext to authenticate.
+        poly1305_key: 32-byte one-time key (``r || s``).
+        aad: Associated data that the verifier will supply.
+
+    Returns:
+        The 16-byte tag.
+
+    Raises:
+        ValueError: if the key is not 32 bytes (from :func:`poly1305`).
+
+    Example:
+        >>> key, nonce = b"k" * 32, b"n" * 12
+        >>> ciphertext, _ = chacha20_poly1305_encrypt(b"hello", key, nonce)
+        >>> one_time_key = bytes(range(32))
+        >>> forged = chacha20_poly1305_forge_tag(ciphertext, one_time_key)
+        >>> poly1305_verify(
+        ...     one_time_key,
+        ...     chacha20_poly1305_mac_data(b"", ciphertext),
+        ...     forged,
+        ... )
+        True
+    """
+    return poly1305(
+        poly1305_key,
+        chacha20_poly1305_mac_data(aad, ciphertext),
+    )
 
 
 def many_time_pad_crib_drag(

@@ -20,7 +20,7 @@ attacks, and every attack verifies its result before returning it.
 
 ## Status
 
-- **Alpha** (`0.3.x`). The API is usable but may change between minor releases.
+- **Alpha** (`0.4.x`). The API is usable but may change between minor releases.
 - **Python 3.10+**; CI covers 3.10 through 3.15.
 - Base dependencies are `pycryptodome` and `sympy`.
 - `gmpy2` is optional and accelerates big-integer roots; a pure-Python fallback
@@ -225,6 +225,7 @@ ferm help rsa
 ferm help flags
 ferm solve challenge.txt
 ferm solve challenge.txt --json --explain
+ferm extract challenge.txt             # structured RSA/JSON extraction
 ferm decode challenge.txt              # peel encoding/compression layers
 ferm decode challenge.txt --all        # show every single-layer candidate
 ferm flag challenge.txt --all          # extract flag-shaped tokens
@@ -238,11 +239,15 @@ ferm crack 7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451 --ma
 ferm jwt eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.c2ln --wordlist secrets.txt
 ferm corpus --list
 ferm corpus --filter rsa
+ferm doctor                            # dependency and installation check
+ferm completion zsh > ~/.zfunc/_ferm   # shell completion
 ferm functions rsa
 ferm call numtheory.modinv --a 17 --m 3120
 ferm call aes.cbc_encrypt --plaintext hello --key 000102030405060708090a0b0c0d0e0f
 ferm call rsa.fermat_factor 1022117 --json
 ```
+
+`python -m fermentanyl` runs the same command as `ferm`.
 
 `ferm solve` also reads standard input when the path is omitted, so
 `cat challenge.txt | ferm solve` works. `ferm decode` focuses on encoding
@@ -407,9 +412,10 @@ attacks remain out of scope:
   it does not run the Coppersmith-style factorisation of the ROCA key space.
 - **ECM for hard semiprimes.** `ecm_factor` delegates to python-flint and is
   practical for factors up to roughly 60 bits, not for balanced 1024-bit keys.
-- **Poly1305 key recovery.** `poly1305` computes MACs and
-  `chacha20_poly1305_nonce_reuse` recovers keystream XOR; recovering the one-time
-  Poly1305 key from reused nonces is not implemented.
+- **Poly1305 key recovery.** `poly1305` computes and verifies MACs,
+  `chacha20_poly1305_nonce_reuse` recovers keystream XOR, and
+  `chacha20_poly1305_forge_tag` forges a valid tag when the one-time key is
+  known. Recovering that key from reused nonces alone is not implemented.
 - **MOV without Sage.** `mov_attack` ships the SageMath script but needs a `sage`
   binary; it raises `MissingDependencyError` otherwise.
 - **factordb lookup.** The package makes no network requests.
@@ -551,9 +557,12 @@ full docstring with types, arguments, return value, and an example.
 | `gcm_recover_hash_key` | `gcm_recover_hash_key(records)` | GHASH key `H`; needs `galois` |
 | `gcm_forge_tag` | `gcm_forge_tag(records, ciphertext, *, aad=b"")` | forged 16-byte tag; needs `galois` |
 | `poly1305` | `poly1305(key, message)` | 16-byte MAC (RFC 8439) |
+| `poly1305_verify` | `poly1305_verify(key, message, tag)` | `bool`; constant-time tag check |
 | `chacha20_poly1305_encrypt` | `chacha20_poly1305_encrypt(plaintext, key, nonce, *, aad=b"")` | `(ciphertext, tag)` |
 | `chacha20_poly1305_decrypt` | `chacha20_poly1305_decrypt(ciphertext, tag, key, nonce, *, aad=b"")` | `bytes`; raises on tag failure |
 | `chacha20_poly1305_nonce_reuse` | `chacha20_poly1305_nonce_reuse(ciphertext1, ciphertext2, *, known_plaintext=None)` | XOR, or the other plaintext |
+| `chacha20_poly1305_mac_data` | `chacha20_poly1305_mac_data(aad, ciphertext)` | exact RFC 8439 Poly1305 input |
+| `chacha20_poly1305_forge_tag` | `chacha20_poly1305_forge_tag(ciphertext, poly1305_key, *, aad=b"")` | forged tag when the one-time key is known |
 | `many_time_pad_crib_drag` | `many_time_pad_crib_drag(ciphertexts, crib, *, reference=0, top=5)` | ranked `[(offset, fragments)]` |
 | `cbc_mac` | `cbc_mac(key, message, *, iv=None)` | 16-byte CBC-MAC |
 | `cbc_mac_length_extension` | `cbc_mac_length_extension(mac, block)` | 16-byte extension |
@@ -779,6 +788,15 @@ full docstring with types, arguments, return value, and an example.
 | `extract_key` | `extract_key(data)` | `RSAPublicKey`/`RSAPrivateKey`, or `None`; PEM and DER |
 | `extract` | `extract(data)` | `{"kind": str, "value": object, "details": dict}` |
 | `extract_file` | `extract_file(path)` | `extract(path.read_bytes())` with `details["path"]` |
+
+### `fermentanyl.diagnostics`
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `Dependency` | `Dependency(name, module, purpose, install, required=False, executable=None)` | capability record with `.available` and `.as_dict()` |
+| `Diagnosis` | `Diagnosis(version, python, implementation, platform, executable, package_path, native, dependencies, corpus=None)` | installation snapshot with `.ok`, `.missing()`, `.as_dict()` |
+| `dependencies` | `dependencies()` | required dependencies followed by optional accelerators |
+| `diagnose` | `diagnose()` | `Diagnosis` for the running interpreter |
 
 ### `fermentanyl.flags`
 

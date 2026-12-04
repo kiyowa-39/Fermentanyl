@@ -6,8 +6,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
 ### Added
 
+- `fermentanyl.diagnostics` and `ferm doctor`: version, interpreter, platform,
+  required/optional dependency availability, native-extension status and corpus
+  summary, with `--json` output.
+- `ferm completion bash|zsh|fish`: generated shell completion for commands,
+  aliases and every option, with `--output` and `$SHELL` detection.
+- `ferm extract PATH`: inspect structured RSA values, JSON and key material
+  without running the attack sweep.
+- `python -m fermentanyl` runs the same CLI as the `ferm` console script.
+- `aes.poly1305_verify`, `aes.chacha20_poly1305_mac_data` and
+  `aes.chacha20_poly1305_forge_tag` for constant-time tag checks, RFC 8439 MAC
+  framing and tag forgery when the one-time Poly1305 key is known.
 - `ferm decode` peels encoding/compression layers, lists ranked single-layer
   candidates with `--all`, and writes raw bytes with `--raw`.
 - `ferm flag` extracts `flag{...}`/`CTF{...}` tokens, supports `--all`,
@@ -22,6 +35,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- CLI JSON output now serialises dataclasses (RSA keys), sets and paths through
+  `api.to_jsonable`, so `ferm extract` and `ferm solve --json` no longer print
+  Python `repr` strings for key objects.
 - The attack registry now maps logical challenge fields to real function
   parameters, so `ferm rsa` runs `small_e_root`, `hastad_broadcast`,
   `rabin_decrypt`, `paillier_decrypt`, `hill_recover_key`, `mask_attack`,
@@ -230,7 +246,8 @@ All notable changes to this project are documented here. The format is based on
 - Per-module documentation under `docs/`, including a full README function
   reference with signatures, return values, aliases, and failure behavior.
 
-[Unreleased]: https://github.com/kiyowa-39/fermentanyl/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/kiyowa-39/fermentanyl/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kiyowa-39/fermentanyl/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/kiyowa-39/fermentanyl/compare/v0.3.0...v0.3.5
 [0.3.0]: https://github.com/kiyowa-39/fermentanyl/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kiyowa-39/fermentanyl/compare/v0.1.0...v0.2.0

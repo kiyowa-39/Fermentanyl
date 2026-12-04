@@ -222,6 +222,30 @@ def test_chacha20_poly1305_roundtrip_and_nonce_reuse():
         aes.chacha20_poly1305_nonce_reuse(ciphertext, b"short")
 
 
+def test_chacha20_poly1305_mac_data_and_tag_forgery():
+    key = bytes(range(32))
+    aad = b"header"
+    ciphertext = b"tampered payload"
+
+    assert aes.poly1305_verify(key, b"grapes", aes.poly1305(key, b"grapes"))
+    assert not aes.poly1305_verify(key, b"grapes", b"\x00" * 16)
+    assert not aes.poly1305_verify(key, b"grapes", b"short")
+
+    data = aes.chacha20_poly1305_mac_data(aad, ciphertext)
+    assert data[:16] == aad + b"\x00" * 10
+    assert data[16:32] == ciphertext[:16]
+    assert data.endswith(
+        len(aad).to_bytes(8, "little") + len(ciphertext).to_bytes(8, "little")
+    )
+
+    forged = aes.chacha20_poly1305_forge_tag(ciphertext, key, aad=aad)
+    assert forged == aes.poly1305(key, data)
+    assert aes.poly1305_verify(key, data, forged)
+
+    with pytest.raises(ValueError):
+        aes.chacha20_poly1305_forge_tag(ciphertext, b"short")
+
+
 def test_many_time_pad_crib_drag():
     pad = bytes((7 * i + 3) % 251 for i in range(40))
     messages = [

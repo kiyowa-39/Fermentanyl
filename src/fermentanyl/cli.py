@@ -15,9 +15,11 @@ Example:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import difflib
 import itertools
 import json
+import os
 import re
 import shutil
 import sys
@@ -28,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import __version__, api, bruteforce, corpus, prng
+from . import __version__, api, bruteforce, corpus, diagnostics, prng
 from .backends import map_parallel, run_with_timeout
 from .decoders import auto_decode, decode_candidates
 from .errors import (
@@ -62,6 +64,7 @@ GRAPE = "🍇"
 
 _COMMAND_ORDER = (
     "solve",
+    "extract",
     "decode",
     "flag",
     "rsa",
@@ -69,12 +72,15 @@ _COMMAND_ORDER = (
     "crack",
     "jwt",
     "corpus",
+    "doctor",
+    "completion",
     "call",
     "functions",
     "help",
 )
 _COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
     "solve": ("s",),
+    "extract": ("ex",),
     "decode": ("dec", "d"),
     "flag": ("fl",),
     "rsa": ("r",),
@@ -82,6 +88,8 @@ _COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
     "crack": ("c",),
     "jwt": ("j",),
     "corpus": ("co",),
+    "doctor": ("doc",),
+    "completion": ("comp",),
     "call": ("x", "invoke"),
     "functions": ("fn", "f", "api"),
     "help": ("h",),
@@ -106,6 +114,14 @@ _COMMAND_INFO: dict[str, _CommandInfo] = {
             "ferm solve challenge.txt",
             "ferm solve challenge.txt --json --explain",
             "ferm solve - --no-classical",
+        ),
+    ),
+    "extract": _CommandInfo(
+        "Show structured RSA values, JSON or key material",
+        (
+            "ferm extract challenge.txt",
+            "ferm extract public.pem --json",
+            "cat challenge.txt | ferm extract",
         ),
     ),
     "decode": _CommandInfo(
@@ -164,6 +180,21 @@ _COMMAND_INFO: dict[str, _CommandInfo] = {
             "ferm corpus --filter rsa --strict",
         ),
     ),
+    "doctor": _CommandInfo(
+        "Check the installation and optional dependencies",
+        (
+            "ferm doctor",
+            "ferm doctor --json",
+        ),
+    ),
+    "completion": _CommandInfo(
+        "Print a bash, zsh or fish completion script",
+        (
+            "ferm completion",
+            "ferm completion zsh > ~/.zfunc/_ferm",
+            "ferm completion fish | source",
+        ),
+    ),
     "call": _CommandInfo(
         "Call any public library function",
         (
@@ -204,6 +235,7 @@ _QUICK_START = (
     "ferm rsa --n 3233 --e 17 --c 2790",
     "ferm functions rsa",
     "ferm call numtheory.modinv --a 17 --m 3120",
+    "ferm doctor",
     "ferm help flags",
 )
 
@@ -692,16 +724,8 @@ class FermentanylParser(argparse.ArgumentParser):
 
 
 def _jsonable(value: Any) -> Any:
-    """Convert bytes, tuples and dictionaries into JSON-safe values."""
-    if isinstance(value, bytes | bytearray | memoryview):
-        return bytes(value).hex()
-    if isinstance(value, tuple | list):
-        return [_jsonable(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _jsonable(item) for key, item in value.items()}
-    if value is None or isinstance(value, int | float | str | bool):
-        return value
-    return repr(value)
+    """Convert bytes, dataclasses and containers into JSON-safe values."""
+    return api.to_jsonable(value)
 
 
 def _format_value(value: Any) -> str:
@@ -711,6 +735,8 @@ def _format_value(value: Any) -> str:
         except UnicodeDecodeError:
             return bytes(value).hex()
     if isinstance(value, dict):
+        return json.dumps(_jsonable(value), sort_keys=True)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return json.dumps(_jsonable(value), sort_keys=True)
     return str(value)
 
@@ -1078,6 +1104,20 @@ def _cmd_solve(args: argparse.Namespace) -> int:
     return 0 if result["kind"] != "raw" else 1
 
 
+def _cmd_extract(args: argparse.Namespace) -> int:
+    data = _read_optional_input(args.path)
+    result = extract(data)
+    if args.json:
+        print(json.dumps(_jsonable(result), indent=2, sort_keys=True))
+    else:
+        print(f"{GRAPE} kind: {result['kind']}")
+        print(f"  value: {_format_value(result['value'])}")
+        details = result.get("details") or {}
+        if details:
+            print("  details: " + json.dumps(_jsonable(details), sort_keys=True))
+    return 0 if result["kind"] != "raw" else 1
+
+
 def _text_value(value: bytes) -> str | None:
     try:
         return value.decode("utf-8")
@@ -1402,6 +1442,212 @@ def _cmd_corpus(args: argparse.Namespace) -> int:
             f"{result.skipped} skipped in {result.elapsed:.2f}s"
         )
     return 0 if (result.strict_ok if args.strict else result.ok) else 1
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    report = diagnostics.diagnose()
+    if args.json:
+        print(json.dumps(report.as_dict(), indent=2, sort_keys=True))
+        return 0 if report.ok else 1
+
+    print(f"{GRAPE} fermentanyl {report.version}")
+    print(f"  python: {report.python} ({report.implementation})")
+    print(f"  platform: {report.platform}")
+    print(f"  package: {report.package_path}")
+    native = "yes" if report.native else "no (pure-Python fallback)"
+    print(f"  native seed search: {native}")
+    print()
+    print(f"{GRAPE} Dependencies")
+    for dependency in report.dependencies:
+        status = "ok" if dependency.available else "MISSING"
+        kind = "required" if dependency.required else "optional"
+        print(f"  {status:<8} {dependency.name:<16} {kind:<8} {dependency.purpose}")
+        if not dependency.available and dependency.install:
+            print(f"           install: {dependency.install}")
+    print()
+    print(f"{GRAPE} Corpus")
+    summary = report.corpus
+    if summary:
+        print(f"  {summary['cases']} cases in {summary['path']}")
+        print(f"  categories: {', '.join(summary['categories'])}")
+    else:
+        print("  no corpus manifest found; run `ferm corpus` from a checkout")
+    if not report.ok:
+        print()
+        print(
+            f"{GRAPE} Required dependencies are missing; "
+            "reinstall with `pip install fermentanyl`."
+        )
+    return 0 if report.ok else 1
+
+
+_SHELLS = ("bash", "zsh", "fish")
+
+
+def _default_shell() -> str:
+    """Infer a completion shell from ``$SHELL``, falling back to bash."""
+    shell = Path(os.environ.get("SHELL", "")).name
+    return shell if shell in _SHELLS else "bash"
+
+
+def _completion_options(
+    parser: argparse.ArgumentParser, command: str
+) -> list[tuple[str, str]]:
+    """Return every option string for ``command`` with its help text."""
+    sub = _command_parser(parser, command)
+    if sub is None:
+        return []
+    options: list[tuple[str, str]] = []
+    for action in sub._actions:
+        if not action.option_strings:
+            continue
+        help_text = " ".join((action.help or "").split())
+        options.extend((option, help_text) for option in action.option_strings)
+    return options
+
+
+def _completion_pattern(command: str) -> str:
+    """Return the shell ``case`` pattern for a command and its aliases."""
+    return "|".join((command, *_COMMAND_ALIASES.get(command, ())))
+
+
+def _bash_completion(parser: argparse.ArgumentParser) -> str:
+    words = list(_COMMAND_ORDER)
+    for aliases in _COMMAND_ALIASES.values():
+        words.extend(aliases)
+    words.extend(("-h", "--help", "-V", "--version"))
+    lines = [
+        "# bash completion for fermentanyl",
+        '# install with: eval "$(ferm completion bash)"',
+        "_ferm_completion() {",
+        "    local cur opts",
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        '    local commands="' + " ".join(words) + '"',
+        "    if [[ ${COMP_CWORD} -eq 1 ]]; then",
+        '        COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )',
+        "        return 0",
+        "    fi",
+        '    case "${COMP_WORDS[1]}" in',
+    ]
+    for command in _COMMAND_ORDER:
+        options = " ".join(option for option, _ in _completion_options(parser, command))
+        lines.extend(
+            [
+                f"        {_completion_pattern(command)})",
+                f'            opts="{options}"',
+                "            ;;",
+            ]
+        )
+    lines.extend(
+        [
+            "        *)",
+            '            opts=""',
+            "            ;;",
+            "    esac",
+            "    if [[ ${cur} == -* ]]; then",
+            '        COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )',
+            "    else",
+            '        COMPREPLY=( $(compgen -f -- "${cur}") )',
+            "    fi",
+            "    return 0",
+            "}",
+            "complete -o bashdefault -o default -F _ferm_completion ferm",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _zsh_completion(parser: argparse.ArgumentParser) -> str:
+    lines = [
+        "#compdef ferm",
+        "# zsh completion for fermentanyl",
+        "# install with: ferm completion zsh > ~/.zfunc/_ferm",
+        "",
+        "_ferm() {",
+        "  local -a commands",
+        "  commands=(",
+    ]
+    for command in _COMMAND_ORDER:
+        summary = _COMMAND_INFO[command].summary.replace("'", "")
+        lines.append(f"    '{command}:{summary}'")
+    lines.extend(
+        [
+            "  )",
+            "  if (( CURRENT == 2 )); then",
+            "    _describe -t commands 'ferm command' commands",
+            "    return",
+            "  fi",
+            "  local -a opts",
+            '  case "${words[2]}" in',
+        ]
+    )
+    for command in _COMMAND_ORDER:
+        lines.append(f"    {_completion_pattern(command)})")
+        lines.append("      opts=(")
+        for option, help_text in _completion_options(parser, command):
+            description = help_text.replace("'", "").replace("[", "(").replace("]", ")")
+            lines.append(f"        '{option}[{description}]'")
+        lines.extend(["      )", "      ;;"])
+    lines.extend(
+        [
+            "    *) opts=() ;;",
+            "  esac",
+            "  _arguments -s $opts '*:file:_files'",
+            "}",
+            "",
+            '_ferm "$@"',
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _fish_completion(parser: argparse.ArgumentParser) -> str:
+    lines = [
+        "# fish completion for fermentanyl",
+        "# install with: ferm completion fish | source",
+        "complete -c ferm -e",
+        "complete -c ferm -f",
+    ]
+    for command in _COMMAND_ORDER:
+        summary = _COMMAND_INFO[command].summary.replace("'", "")
+        lines.append(
+            f"complete -c ferm -n '__fish_use_subcommand' -a {command} -d '{summary}'"
+        )
+    seen: set[tuple[str, str]] = set()
+    for command in _COMMAND_ORDER:
+        aliases = " ".join((command, *_COMMAND_ALIASES.get(command, ())))
+        for option, help_text in _completion_options(parser, command):
+            key = (aliases, option)
+            if key in seen:
+                continue
+            seen.add(key)
+            description = help_text.replace("'", "")
+            flag = f"-l {option[2:]}" if option.startswith("--") else f"-s {option[1:]}"
+            lines.append(
+                f"complete -c ferm -n '__fish_seen_subcommand_from {aliases}' "
+                f"{flag} -d '{description}'"
+            )
+    return "\n".join(lines)
+
+
+def _render_completion(shell: str, parser: argparse.ArgumentParser) -> str:
+    """Render a completion script for ``shell``."""
+    renderers = {
+        "bash": _bash_completion,
+        "zsh": _zsh_completion,
+        "fish": _fish_completion,
+    }
+    return renderers[shell](parser)
+
+
+def _cmd_completion(args: argparse.Namespace) -> int:
+    shell = args.shell or _default_shell()
+    script = _render_completion(shell, build_parser())
+    if args.output is not None:
+        Path(args.output).write_text(script + "\n", encoding="utf-8")
+    else:
+        print(script)
+    return 0
 
 
 def _render_function_help(spec: api.FunctionSpec, width: int) -> str:
@@ -1812,6 +2058,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     solve_parser.set_defaults(handler=_cmd_solve)
 
+    extract_parser = subparsers.add_parser(
+        "extract",
+        aliases=list(_COMMAND_ALIASES["extract"]),
+        help="show structured RSA values, JSON or key material",
+        description=(
+            "Extract RSA integers from PEM/DER keys, JSON, Base64-wrapped JSON "
+            "or labelled challenge text without running an attack."
+        ),
+    )
+    extract_parser.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="challenge file, or '-' / omit for standard input",
+    )
+    extract_parser.add_argument(
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
+    )
+    extract_parser.set_defaults(handler=_cmd_extract)
+
     decode_parser = subparsers.add_parser(
         "decode",
         aliases=list(_COMMAND_ALIASES["decode"]),
@@ -2180,6 +2447,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     corpus_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
     corpus_parser.set_defaults(handler=_cmd_corpus)
+
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        aliases=list(_COMMAND_ALIASES["doctor"]),
+        help="check the installation and optional dependencies",
+        description=(
+            "Show the package version, interpreter, platform, optional backend "
+            "availability and corpus status.  Exit status is 1 when a required "
+            "dependency is missing."
+        ),
+    )
+    doctor_parser.add_argument(
+        "-j", "--json", action="store_true", help="emit JSON instead of text"
+    )
+    doctor_parser.set_defaults(handler=_cmd_doctor)
+
+    completion_parser = subparsers.add_parser(
+        "completion",
+        aliases=list(_COMMAND_ALIASES["completion"]),
+        help="print a bash, zsh or fish completion script",
+        description=(
+            "Print a shell completion script for `ferm`, or write it with "
+            "--output.  The shell defaults to the one named by $SHELL."
+        ),
+    )
+    completion_parser.add_argument(
+        "shell",
+        nargs="?",
+        choices=_SHELLS,
+        default=None,
+        help="target shell (default: guessed from $SHELL, then bash)",
+    )
+    completion_parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="write the script to a file instead of standard output",
+    )
+    completion_parser.set_defaults(handler=_cmd_completion)
 
     call_parser = subparsers.add_parser(
         "call",
