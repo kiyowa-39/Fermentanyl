@@ -21,9 +21,15 @@ decimal or `0x` hexadecimal. Keys are case-insensitive and a few aliases are
 folded in: `ct`, `cipher` and `ciphertext` become `c`; `modulus` becomes `n`;
 `prime1`/`prime2` become `p`/`q`. A repeated field keeps its last value.
 
-`extract_rsa` also understands JSON objects and Base64-wrapped JSON, and keeps
-the RSA fields in `RSA_FIELDS`. Text values override JSON values when both are
-present.
+`extract_rsa` also understands JSON objects, Base64-wrapped JSON and PEM/DER
+keys, and keeps the RSA fields in `RSA_FIELDS`. A public key contributes `n` and
+`e`; a private key also contributes `d`, `p` and `q` when present. Text values
+override JSON values when both are present.
+
+```python
+extract_rsa(public_pem)   # {"n": ..., "e": ...}
+extract_rsa(private_pem)  # {"n": ..., "e": ..., "d": ..., "p": ..., "q": ...}
+```
 
 ## Keys
 

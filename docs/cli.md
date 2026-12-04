@@ -87,6 +87,7 @@ ferm solve challenge.txt --json
 ferm solve challenge.txt --verbose
 ferm solve challenge.txt --explain
 ferm solve - --no-classical          # read standard input
+cat challenge.txt | ferm solve       # omitted path also reads standard input
 ```
 
 `ferm solve` prints the detected `kind`, the recovered value and, with
@@ -95,10 +96,48 @@ JSON-safe object (bytes become hex). `--explain` also prints the classifier's
 best guess and lists the detection order. The exit status is `0` when something
 other than raw bytes was identified and `1` for raw input.
 
+## Decode encoding layers
+
+```bash
+ferm decode challenge.txt
+ferm decode challenge.txt --max-depth 20
+ferm decode challenge.txt --all            # rank single-layer candidates
+ferm decode challenge.txt --all --json
+ferm decode challenge.txt --raw > payload.bin
+cat challenge.txt | ferm decode
+```
+
+`ferm decode` calls the recursive `decoders.auto_decode` pipeline and prints the
+decoded value plus the decoder names in order. `--all` instead lists every
+plausible single-layer decoding with its score, which is useful when the
+automatic ranking prefers the wrong branch. `--raw` writes the decoded bytes
+without decoration. The exit status is `0` when at least one layer was peeled
+(or a candidate was found with `--all`) and `1` otherwise.
+
+## Extract flags
+
+```bash
+ferm flag challenge.txt
+ferm flag challenge.txt --all
+ferm flag output.txt --prefix HTB --prefix picoCTF
+ferm flag notes.txt --pattern 'KEY=[A-Za-z0-9]+' --no-defaults
+ferm flag challenge.txt --all --json
+```
+
+`ferm flag` uses `flags.find_flags`, so it recognises `flag{...}`, `CTF{...}`
+and event prefixes such as `picoCTF{...}`. By default it prints the first match;
+`--all` prints every distinct match in document order. `--prefix` adds a literal
+prefix and `--pattern` adds a regular expression; combine either with
+`--no-defaults` to search only for your own shapes. `--case-sensitive` disables
+the default case-insensitive matching. The exit status is `0` when a flag was
+found and `1` otherwise.
+
 ## Run RSA attacks
 
 ```bash
 ferm rsa --n 3233 --e 17 --c 2790
+ferm rsa --file challenge.txt
+ferm rsa --file public.pem --json
 ferm rsa --n 3233 --json
 ferm rsa --n 3233 --verbose --explain
 ferm rsa --n 3233 --e 17 --c 2790 --jobs 2
@@ -113,6 +152,7 @@ Options:
 
 | Option | Short | Meaning |
 | --- | --- | --- |
+| `--file PATH` | `-f` | Parse `n`/`e`/`c`/... from a text, JSON, PEM or DER challenge file; `-` reads stdin. Explicit flags override parsed values. |
 | `--n INT` | `-n` | Modulus; repeat for Håstad broadcast. |
 | `--e INT` | `-e` | Public exponent. |
 | `--c INT` | `-c` | Ciphertext; repeat for Håstad broadcast. |

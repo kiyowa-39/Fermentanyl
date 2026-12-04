@@ -36,6 +36,21 @@ def test_extract_rsa_text_overrides_json_values():
     assert extract_rsa(payload) == {"n": 3233, "e": 3}
 
 
+def test_extract_rsa_reads_pem_and_der_keys():
+    public, private = rsa.generate_keypair(512)
+    public_values = extract_rsa(public.to_pem())
+    assert public_values["n"] == public.n
+    assert public_values["e"] == public.e
+
+    private_values = extract_rsa(private.to_pem())
+    assert private_values["n"] == private.n
+    assert private_values["d"] == private.d
+    assert private_values.get("p") in {None, private.p}
+
+    der = CryptoRSA.construct((public.n, public.e)).export_key(format="DER")
+    assert extract_rsa(der)["e"] == public.e
+
+
 def test_extract_key_parses_pem_and_der():
     public, private = rsa.generate_keypair(512)
     assert extract_key(private.to_pem()) == private

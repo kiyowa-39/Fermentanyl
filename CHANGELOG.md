@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- `ferm decode` peels encoding/compression layers, lists ranked single-layer
+  candidates with `--all`, and writes raw bytes with `--raw`.
+- `ferm flag` extracts `flag{...}`/`CTF{...}` tokens, supports `--all`,
+  custom `--prefix`/`--pattern` values and JSON output.
+- `ferm rsa --file PATH` parses `n`/`e`/`c`/... from text, JSON, PEM or DER
+  challenge files (and `-` for stdin) before running the attack sweep.
+- `ferm solve`, `ferm decode` and `ferm flag` read standard input when the path
+  is omitted, so `cat challenge.txt | ferm solve` works.
+- `decoders.base32_encode`/`base32_decode` and `decoders.url_encode`/
+  `url_decode`, matching the existing `base32` and `url` auto-detection steps.
+- `extract_rsa` now reads PEM/DER keys in addition to labelled text and JSON.
+
+### Fixed
+
+- The attack registry now maps logical challenge fields to real function
+  parameters, so `ferm rsa` runs `small_e_root`, `hastad_broadcast`,
+  `rabin_decrypt`, `paillier_decrypt`, `hill_recover_key`, `mask_attack`,
+  `rule_attack` and `seed_search` instead of failing with `TypeError`.
+- `factor_with_known_bits` now declares its required `unknown_bits` input, and
+  `hastad_broadcast` reports a single-value call as `AttackNotApplicable`
+  instead of leaking a `TypeError`.
+- `extract_rsa` no longer emits a Base64 deprecation warning for PEM text.
+
 ## [0.3.5] - 2026-12-03
 
 ### Added

@@ -7,12 +7,15 @@ Encoding, compression and text-layer decoders plus the ranking helpers that
 
 ```python
 from fermentanyl.decoders import (
+    base32_encode, base32_decode,
     base58_encode, base58_decode,
     base62_encode, base62_decode,
     base85_encode, base85_decode,
     base91_encode, base91_decode,
 )
 
+base32_decode(base32_encode(b"flag")) == b"flag"
+base32_decode("mzwgczy")          # b"flag"; case-insensitive and unpadded
 base58_encode(b"hello")          # "Cn8eVZg"
 base58_decode("Cn8eVZg")         # b"hello"
 base62_decode(base62_encode(b"flag")) == b"flag"
@@ -32,12 +35,15 @@ from fermentanyl.decoders import (
     binary_decode, binary_encode,
     html_decode, morse_decode, morse_encode,
     octal_decode, octal_encode, rot47,
+    url_decode, url_encode,
 )
 
 binary_decode("01100110 01101100 01100001 01100111")  # b"flag"
 octal_decode("146 154 141 147")                       # b"flag"
 morse_decode("..-. .-.. .- --. / -.-. - ..-.")         # "FLAG CTF"
 html_decode("flag&#123;html&#125;")                    # "flag{html}"
+url_decode("flag%7Burl%7D")                           # "flag{url}"
+url_encode("flag{url}")                               # "flag%7Burl%7D"
 rot47("w6==@[ (@C=5P")                                # "Hello, World!"
 ```
 

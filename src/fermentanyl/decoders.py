@@ -27,7 +27,7 @@ import re
 import zlib
 from collections import Counter
 from dataclasses import dataclass
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from .flags import DEFAULT_PATTERN
 from .utils import looks_like_text, printable_ratio, to_bytes
@@ -37,6 +37,8 @@ __all__ = [
     "B62_ALPHABET",
     "Decoded",
     "auto_decode",
+    "base32_decode",
+    "base32_encode",
     "base58_decode",
     "base58_encode",
     "base62_decode",
@@ -60,6 +62,8 @@ __all__ = [
     "rot47",
     "shannon_entropy",
     "text_score",
+    "url_decode",
+    "url_encode",
     "uu_decode",
     "zlib_decompress",
 ]
@@ -157,6 +161,36 @@ def _text(data: str | bytes | bytearray | memoryview) -> str:
 # ---------------------------------------------------------------------------
 # Base encodings
 # ---------------------------------------------------------------------------
+
+
+def base32_encode(data: str | bytes | bytearray | memoryview) -> str:
+    """Encode bytes with RFC 4648 Base32 (uppercase, ``=`` padded).
+
+    Example:
+        >>> base32_encode(b"flag")
+        'MZWGCZY='
+    """
+    return base64.b32encode(to_bytes(data)).decode("ascii")
+
+
+def base32_decode(data: str | bytes) -> bytes:
+    """Decode Base32, ignoring whitespace and fixing missing padding.
+
+    The alphabet is case-insensitive, which matches the usual CTF presentation.
+
+    Example:
+        >>> base32_decode("mzwgczy")
+        b'flag'
+    """
+    text = _text(data)
+    cleaned = "".join(text.split()).upper()
+    if not cleaned:
+        return b""
+    padded = cleaned + "=" * (-len(cleaned) % 8)
+    try:
+        return base64.b32decode(padded)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("not a valid Base32 string") from exc
 
 
 def base58_encode(data: str | bytes | bytearray | memoryview) -> str:
@@ -454,6 +488,27 @@ def morse_decode(data: str | bytes) -> str:
             letters.append(code)
         out.append("".join(letters))
     return " ".join(out)
+
+
+def url_encode(data: str | bytes, *, safe: str = "") -> str:
+    """Percent-encode text or bytes for a URL query component.
+
+    Example:
+        >>> url_encode("flag{url}")
+        'flag%7Burl%7D'
+    """
+    return quote(to_bytes(data), safe=safe)
+
+
+def url_decode(data: str | bytes) -> str:
+    """Decode percent-encoded URL text.
+
+    Example:
+        >>> url_decode("flag%7Burl%7D")
+        'flag{url}'
+    """
+    text = data.decode("utf-8") if isinstance(data, bytes) else data
+    return unquote(text)
 
 
 def html_decode(data: str | bytes) -> str:

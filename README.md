@@ -225,6 +225,10 @@ ferm help rsa
 ferm help flags
 ferm solve challenge.txt
 ferm solve challenge.txt --json --explain
+ferm decode challenge.txt              # peel encoding/compression layers
+ferm decode challenge.txt --all        # show every single-layer candidate
+ferm flag challenge.txt --all          # extract flag-shaped tokens
+ferm rsa --file challenge.txt          # parse n/e/c then run the sweep
 ferm rsa --n 3233 --e 17 --c 2790
 ferm rsa --n 3233 --json --verbose
 ferm rsa --n 3233 --e 17 --c 2790 --jobs 2
@@ -239,6 +243,11 @@ ferm call numtheory.modinv --a 17 --m 3120
 ferm call aes.cbc_encrypt --plaintext hello --key 000102030405060708090a0b0c0d0e0f
 ferm call rsa.fermat_factor 1022117 --json
 ```
+
+`ferm solve` also reads standard input when the path is omitted, so
+`cat challenge.txt | ferm solve` works. `ferm decode` focuses on encoding
+chains and `ferm flag` extracts flag-shaped tokens without running the full
+classifier.
 
 `ferm help` gives an overview, `ferm help <command>` documents one command, and
 `ferm help flags` lists every flag with its short aliases and shortest
@@ -677,6 +686,7 @@ full docstring with types, arguments, return value, and an example.
 
 | Function | Signature | Returns |
 | --- | --- | --- |
+| `base32_encode`, `base32_decode` | `base32_encode(data)` | RFC 4648 Base32 `str` / `bytes` |
 | `base58_encode`, `base58_decode` | `base58_encode(data)` | Base58 `str` / `bytes` |
 | `base62_encode`, `base62_decode` | `base62_encode(data, *, alphabet=B62_ALPHABET)` | Base62 `str` / `bytes` |
 | `base85_encode`, `base85_decode` | `base85_encode(data)` | RFC 1924 Base85 `str` / `bytes` |
@@ -686,6 +696,7 @@ full docstring with types, arguments, return value, and an example.
 | `morse_encode`, `morse_decode` | `morse_encode(text)` | Morse `str` / `str` |
 | `rot47` | `rot47(data)` | `str`; self-inverse |
 | `html_decode` | `html_decode(data)` | `str` |
+| `url_encode`, `url_decode` | `url_encode(data, *, safe="")` | percent-encoded `str` / decoded `str` |
 | `decompress` | `decompress(data)` | `bytes`; gzip/bzip2/zlib by magic |
 | `zlib_decompress`, `gzip_decompress`, `bz2_decompress` | `zlib_decompress(data)` | `bytes` |
 | `uu_decode` | `uu_decode(data)` | `bytes` |
@@ -764,7 +775,7 @@ full docstring with types, arguments, return value, and an example.
 | Function | Signature | Returns |
 | --- | --- | --- |
 | `parse_values` | `parse_values(data, *, fields=RSA_FIELDS)` | `dict[str, int]` from `n = ...`/`n: ...` text |
-| `extract_rsa` | `extract_rsa(data)` | RSA fields as `dict[str, int]`; understands JSON and Base64 JSON |
+| `extract_rsa` | `extract_rsa(data)` | RSA fields as `dict[str, int]`; understands text, JSON, Base64 JSON and PEM/DER keys |
 | `extract_key` | `extract_key(data)` | `RSAPublicKey`/`RSAPrivateKey`, or `None`; PEM and DER |
 | `extract` | `extract(data)` | `{"kind": str, "value": object, "details": dict}` |
 | `extract_file` | `extract_file(path)` | `extract(path.read_bytes())` with `details["path"]` |

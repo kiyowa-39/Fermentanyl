@@ -30,6 +30,7 @@ from typing import Any
 
 from . import __version__, api, bruteforce, corpus, prng
 from .backends import map_parallel, run_with_timeout
+from .decoders import auto_decode, decode_candidates
 from .errors import (
     AttackNotApplicable,
     AttackTimeout,
@@ -37,6 +38,7 @@ from .errors import (
     MissingDependencyError,
 )
 from .extract import extract, extract_rsa
+from .flags import find_flags
 from .registry import COSTS, Attack, categories, find, get
 from .registry import attacks as registered_attacks
 from .results import STRONG, VERIFIED, AttackResult, Attempt, Budget
@@ -60,6 +62,8 @@ GRAPE = "🍇"
 
 _COMMAND_ORDER = (
     "solve",
+    "decode",
+    "flag",
     "rsa",
     "prng",
     "crack",
@@ -71,6 +75,8 @@ _COMMAND_ORDER = (
 )
 _COMMAND_ALIASES: dict[str, tuple[str, ...]] = {
     "solve": ("s",),
+    "decode": ("dec", "d"),
+    "flag": ("fl",),
     "rsa": ("r",),
     "prng": ("p",),
     "crack": ("c",),
@@ -102,10 +108,27 @@ _COMMAND_INFO: dict[str, _CommandInfo] = {
             "ferm solve - --no-classical",
         ),
     ),
+    "decode": _CommandInfo(
+        "Peel encoding and compression layers",
+        (
+            "ferm decode challenge.txt",
+            "ferm decode challenge.txt --all",
+            "cat challenge.txt | ferm decode",
+        ),
+    ),
+    "flag": _CommandInfo(
+        "Extract flag-shaped tokens from text or files",
+        (
+            "ferm flag challenge.txt",
+            "ferm flag output.txt --all",
+            "ferm flag notes.txt --prefix HTB --prefix picoCTF",
+        ),
+    ),
     "rsa": _CommandInfo(
         "Run registered attacks against RSA values",
         (
             "ferm rsa --n 3233 --e 17 --c 2790",
+            "ferm rsa --file challenge.txt --json",
             "ferm rsa --n 3233 --json --explain",
             "ferm rsa --n 3233 --jobs 4 --budget 30",
         ),
@@ -698,6 +721,15 @@ def _read_input(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _read_optional_input(path: Path | None) -> bytes:
+    """Read ``path``, falling back to standard input when it is omitted."""
+    if path is not None:
+        return _read_input(path)
+    if sys.stdin.isatty():
+        raise ValueError("provide a file or pipe data on standard input")
+    return sys.stdin.buffer.read()
+
+
 def _verify_fermat(value: Any, params: Mapping[str, Any]) -> bool:
     modulus = params.get("n")
     return (
@@ -787,7 +819,11 @@ def _invoke(payload: tuple[str, Mapping[str, Any], float | None]) -> dict[str, A
     started = time.perf_counter()
     try:
         attack = get(name)
-        call = {key: params[key] for key in attack.input_types if key in params}
+        call = {
+            attack.parameter(field): params[field]
+            for field in attack.input_types
+            if field in params
+        }
         if timeout is None:
             value = attack.func(**call)
         else:
@@ -1000,7 +1036,7 @@ def _print_attack_result(result: AttackResult, *, verbose: bool) -> None:
 
 
 def _cmd_solve(args: argparse.Namespace) -> int:
-    data = _read_input(args.path)
+    data = _read_optional_input(args.path)
     extracted = extract(data)
     if extracted["kind"] in {"rsa_private_key", "rsa_public_key"}:
         result = extracted
@@ -1042,8 +1078,88 @@ def _cmd_solve(args: argparse.Namespace) -> int:
     return 0 if result["kind"] != "raw" else 1
 
 
+def _text_value(value: bytes) -> str | None:
+    try:
+        return value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _cmd_decode(args: argparse.Namespace) -> int:
+    data = _read_optional_input(args.path)
+    if args.all and args.raw:
+        raise ValueError("--raw cannot be combined with --all")
+    if args.json and args.raw:
+        raise ValueError("--raw cannot be combined with --json")
+
+    if args.all:
+        candidates = decode_candidates(data)
+        if args.json:
+            payload = {
+                "candidates": [
+                    {
+                        "kind": candidate.kind,
+                        "score": candidate.score,
+                        "value": _jsonable(candidate.value),
+                        "text": _text_value(candidate.value),
+                    }
+                    for candidate in candidates
+                ]
+            }
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        elif not candidates:
+            print("no decoding candidates")
+        else:
+            print(f"{GRAPE} candidates:")
+            for candidate in candidates:
+                print(
+                    f"  {candidate.kind:<12} {candidate.score:7.3f}  "
+                    f"{_format_value(candidate.value)}"
+                )
+        return 0 if candidates else 1
+
+    decoded, steps = auto_decode(data, max_depth=args.max_depth)
+    if args.raw:
+        sys.stdout.buffer.write(decoded)
+    elif args.json:
+        payload = {
+            "steps": steps,
+            "value": _jsonable(decoded),
+            "text": _text_value(decoded),
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"{GRAPE} decoded: {_format_value(decoded)}")
+        print(f"  steps: {' -> '.join(steps) if steps else '(none)'}")
+    return 0 if steps else 1
+
+
+def _cmd_flag(args: argparse.Namespace) -> int:
+    data = _read_optional_input(args.path)
+    found = find_flags(
+        data,
+        patterns=args.pattern,
+        prefixes=args.prefix,
+        include_defaults=not args.no_defaults,
+        ignore_case=not args.case_sensitive,
+    )
+    if not args.all:
+        found = found[:1]
+    if args.json:
+        payload = {"flags": found, "count": len(found)}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    elif not found:
+        print("no flag found")
+    else:
+        for flag in found:
+            print(flag)
+    return 0 if found else 1
+
+
 def _rsa_params(args: argparse.Namespace) -> dict[str, Any]:
     params: dict[str, Any] = {}
+    if args.file is not None:
+        params.update(extract_rsa(_read_optional_input(args.file)))
     if args.n:
         params["n"] = args.n[0] if len(args.n) == 1 else list(args.n)
     if args.e is not None:
@@ -1061,7 +1177,7 @@ def _cmd_rsa(args: argparse.Namespace) -> int:
     params = _rsa_params(args)
     if not params:
         raise ValueError(
-            "provide at least one of --n, --e, --c, --c1, --e1, --c2 or --e2"
+            "provide at least one of --n, --e, --c, --c1, --e1, --c2, --e2 or --file"
         )
     budget = Budget(total=args.budget, per_attack=args.timeout)
     if args.explain and not args.json:
@@ -1663,7 +1779,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     solve_parser.add_argument(
-        "path", type=Path, help="challenge file, or '-' for standard input"
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="challenge file, or '-' / omit for standard input",
     )
     solve_parser.add_argument(
         "-j", "--json", action="store_true", help="emit JSON instead of text"
@@ -1692,6 +1812,91 @@ def build_parser() -> argparse.ArgumentParser:
     )
     solve_parser.set_defaults(handler=_cmd_solve)
 
+    decode_parser = subparsers.add_parser(
+        "decode",
+        aliases=list(_COMMAND_ALIASES["decode"]),
+        help="peel encoding and compression layers",
+        description=(
+            "Repeatedly decode encoding and compression layers, or list every "
+            "single-layer candidate when the automatic ranking picks wrong."
+        ),
+    )
+    decode_parser.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="challenge file, or '-' / omit for standard input",
+    )
+    decode_parser.add_argument(
+        "-d",
+        "--max-depth",
+        type=int,
+        default=10,
+        help="maximum layers to peel (default: 10)",
+    )
+    decode_parser.add_argument(
+        "-a",
+        "--all",
+        action="store_true",
+        help="list every single-layer candidate instead of peeling",
+    )
+    decode_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    decode_parser.add_argument(
+        "-r",
+        "--raw",
+        action="store_true",
+        help="write the decoded bytes to standard output without decoration",
+    )
+    decode_parser.set_defaults(handler=_cmd_decode)
+
+    flag_parser = subparsers.add_parser(
+        "flag",
+        aliases=list(_COMMAND_ALIASES["flag"]),
+        help="extract flag-shaped tokens from text or files",
+        description=(
+            "Find flag{...}, CTF{...} and event-prefixed tokens, or supply your "
+            "own prefixes and regular expressions."
+        ),
+    )
+    flag_parser.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="challenge file, or '-' / omit for standard input",
+    )
+    flag_parser.add_argument(
+        "-a", "--all", action="store_true", help="print every match, not just the first"
+    )
+    flag_parser.add_argument(
+        "-p",
+        "--prefix",
+        action="append",
+        default=None,
+        help="extra literal prefix such as HTB; repeat for several",
+    )
+    flag_parser.add_argument(
+        "-P",
+        "--pattern",
+        action="append",
+        default=None,
+        help="extra regular expression; repeat for several",
+    )
+    flag_parser.add_argument(
+        "--no-defaults",
+        action="store_true",
+        help="only use the supplied prefixes and patterns",
+    )
+    flag_parser.add_argument(
+        "-c",
+        "--case-sensitive",
+        action="store_true",
+        help="match prefixes and patterns case-sensitively",
+    )
+    flag_parser.add_argument("-j", "--json", action="store_true", help="emit JSON")
+    flag_parser.set_defaults(handler=_cmd_flag)
+
     rsa_parser = subparsers.add_parser(
         "rsa",
         aliases=list(_COMMAND_ALIASES["rsa"]),
@@ -1700,6 +1905,13 @@ def build_parser() -> argparse.ArgumentParser:
             "Run every registered attack whose inputs are present, cheapest "
             "first, and verify each result against the supplied values."
         ),
+    )
+    rsa_parser.add_argument(
+        "-f",
+        "--file",
+        type=Path,
+        default=None,
+        help="read n/e/c/... from a challenge file, PEM or DER key ('-' for stdin)",
     )
     rsa_parser.add_argument(
         "-n",
