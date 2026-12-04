@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib
+import os
 import re
+import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -73,6 +76,7 @@ def test_top_level_exports_resolve():
         "decoders",
         "des",
         "dh",
+        "diagnostics",
         "ecc",
         "errors",
         "extract",
@@ -100,6 +104,21 @@ def test_module_exports_resolve(module_name):
 def test_py_typed_marker_is_shipped():
     package_dir = Path(fermentanyl.__file__).parent
     assert (package_dir / "py.typed").is_file()
+
+
+def test_python_m_fermentanyl_runs_the_cli():
+    env = dict(os.environ)
+    source = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = source + os.pathsep + env.get("PYTHONPATH", "")
+    result = subprocess.run(
+        [sys.executable, "-m", "fermentanyl", "--version"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert fermentanyl.__version__ in result.stdout
 
 
 def test_attacks_still_return_bare_values():

@@ -25,9 +25,10 @@ example `--j` in `ferm rsa` matches both `--jobs` and `--json`; use `--jo` or
 `--js` instead. Common flags also have short aliases such as `-j`/`--json`,
 `-v`/`--verbose`, `-w`/`--jobs` and `-t`/`--timeout`.
 
-Commands have short aliases too: `s` (solve), `r` (rsa), `p` (prng), `c`
-(crack), `j` (jwt), `co` (corpus), `x`/`invoke` (call), `fn`/`f`/`api`
-(functions) and `h` (help). For example, `ferm r --n 3233` runs the RSA sweep.
+Commands have short aliases too: `s` (solve), `ex` (extract), `r` (rsa), `p`
+(prng), `c` (crack), `j` (jwt), `co` (corpus), `doc` (doctor), `comp`
+(completion), `x`/`invoke` (call), `fn`/`f`/`api` (functions) and `h` (help).
+For example, `ferm r --n 3233` runs the RSA sweep.
 
 The front end uses 🍇 as its only emoji: section headings and result markers are
 grape-branded so the output stays consistent in terminals and logs.
@@ -95,6 +96,49 @@ cat challenge.txt | ferm solve       # omitted path also reads standard input
 JSON-safe object (bytes become hex). `--explain` also prints the classifier's
 best guess and lists the detection order. The exit status is `0` when something
 other than raw bytes was identified and `1` for raw input.
+
+## Inspect extracted material
+
+```bash
+ferm extract challenge.txt
+ferm extract public.pem --json
+cat challenge.txt | ferm extract
+```
+
+`ferm extract` runs `extract.extract` without an attack sweep. It reports
+`rsa_private_key`/`rsa_public_key` for PEM or DER keys, `json` for a JSON (or
+Base64-wrapped JSON) object, `values` for labelled `n`/`e`/`c` text and `raw`
+otherwise. `--json` serialises key dataclasses as plain objects and bytes as
+hex. The exit status is `0` when structured material was found and `1` for raw
+bytes.
+
+## Check the installation
+
+```bash
+ferm doctor
+ferm doctor --json
+```
+
+`ferm doctor` prints the package version, interpreter, platform, package path,
+native-extension status and the required/optional dependency matrix, including
+the install command for anything missing. It also reports the bundled corpus
+when run from a checkout. The exit status is `1` if either required dependency
+(`pycryptodome`, `sympy`) cannot be imported. The same data is available from
+Python through [`fermentanyl.diagnostics`](diagnostics.md).
+
+## Shell completion
+
+```bash
+ferm completion                 # guess the shell from $SHELL
+ferm completion bash            # eval "$(ferm completion bash)"
+ferm completion zsh > ~/.zfunc/_ferm
+ferm completion fish | source
+ferm completion bash --output ~/.ferm-completion.bash
+```
+
+The generated scripts complete command names, aliases and every long/short
+option, and fall back to file completion for arguments. `zsh` expects the file
+to live in an `$fpath` directory (for example `~/.zfunc`).
 
 ## Decode encoding layers
 

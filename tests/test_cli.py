@@ -567,3 +567,72 @@ def test_help_parser_errors_are_grape_branded(capsys):
     error = capsys.readouterr().err
     assert "🍇" in error
     assert "--verbose" in error
+
+
+def test_extract_command_text_json_and_raw(tmp_path, capsys):
+    target = tmp_path / "challenge.txt"
+    target.write_text("n = 3233\ne = 17\nc = 2790")
+    assert main(["extract", str(target)]) == 0
+    output = capsys.readouterr().out
+    assert "kind: values" in output
+    assert "3233" in output
+
+    assert main(["extract", str(target), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["kind"] == "values"
+    assert payload["value"] == {"n": 3233, "e": 17, "c": 2790}
+
+    binary = tmp_path / "raw.bin"
+    binary.write_bytes(b"\x00\xff")
+    assert main(["extract", str(binary)]) == 1
+    assert "kind: raw" in capsys.readouterr().out
+
+
+def test_extract_json_serialises_key_dataclasses():
+    import fermentanyl.rsa as rsa
+
+    payload = cli._jsonable(rsa.RSAPublicKey(n=3233, e=17))
+    assert payload == {"n": 3233, "e": 17}
+
+
+def test_doctor_command_and_json(capsys):
+    assert main(["doctor"]) == 0
+    output = capsys.readouterr().out
+    assert "fermentanyl" in output
+    assert "pycryptodome" in output
+    assert "Corpus" in output
+
+    assert main(["doctor", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["version"] == cli.__version__
+    assert payload["ok"] is True
+    assert any(item["name"] == "sympy" for item in payload["dependencies"])
+
+
+def test_completion_scripts_and_output(tmp_path, monkeypatch, capsys):
+    assert main(["completion", "bash"]) == 0
+    bash = capsys.readouterr().out
+    assert "_ferm_completion" in bash
+    assert "-F _ferm_completion ferm" in bash
+    assert "rsa" in bash
+
+    assert main(["completion", "zsh"]) == 0
+    zsh = capsys.readouterr().out
+    assert "#compdef ferm" in zsh
+    assert "_ferm" in zsh
+
+    assert main(["completion", "fish"]) == 0
+    fish = capsys.readouterr().out
+    assert "complete -c ferm" in fish
+    assert "__fish_use_subcommand" in fish
+
+    monkeypatch.setenv("SHELL", "/usr/bin/zsh")
+    assert main(["completion"]) == 0
+    assert capsys.readouterr().out.startswith("#compdef ferm")
+
+    target = tmp_path / "completion.fish"
+    assert main(["completion", "fish", "--output", str(target)]) == 0
+    assert "complete -c ferm" in target.read_text()
+    assert capsys.readouterr().out == ""
+
+    assert main(["completion", "powershell"]) == 2
