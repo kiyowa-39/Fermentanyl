@@ -31,7 +31,7 @@ get("fermat_factor").func(1009 * 1013)   # (1009, 1013)
 | `php_mt_rand_clone` | prng | `outputs` | moderate | 1248 consecutive `mt_rand()` values |
 | `glibc_rand_recover` | prng | `outputs` | expensive | z3 installed, 100 outputs |
 | `xorshift128plus_recover` | prng | `outputs` | expensive | z3 installed, three outputs |
-| `seed_search` | prng | `outputs` | expensive | small seed range |
+| `seed_search` | prng | `generator`, `outputs` | expensive | small seed range |
 | `mask_attack` | bruteforce | `digest`, `mask` | expensive | hashcat mask syntax |
 | `rule_attack` | bruteforce | `digest`, `rules`, `wordlist` | expensive | hashcat rule syntax |
 | `jwt_crack` | bruteforce | `token` | moderate | HS256/384/512 token |
@@ -44,14 +44,33 @@ Other modules are registered as their attacks get tests, not before.
 from fermentanyl.registry import find
 
 [a.name for a in find(inputs=["n"])]
-# ['fermat_factor']
+# ['fermat_factor', 'pollard_rho', 'ecm_factor', 'roca_detect']
 [a.name for a in find(category="rsa", max_cost="cheap")]
-# ['fermat_factor', 'wiener_attack', 'small_e_root', 'common_modulus_attack']
+# ['fermat_factor', 'wiener_attack', 'small_e_root', 'common_modulus_attack', ...]
 find(available_only=True)   # drops entries whose optional deps are missing
 ```
 
 `inputs` uses subset semantics: an attack is kept when *all* of its
 `input_types` are present in the challenge data.
+
+## Logical fields and parameter names
+
+`input_types` names the *challenge* fields (`c`, `n`, `digest`, ...), while the
+attack function keeps its own readable parameter names (`ciphertext`,
+`modulus`, `target`, ...). `Attack.arguments` maps the two:
+
+```python
+from fermentanyl.registry import get
+
+small_e = get("small_e_root")
+small_e.input_types                 # ('c', 'e', 'n')
+small_e.parameter("c")              # 'ciphertext'
+small_e.parameter("n")              # 'modulus'
+```
+
+The CLI uses this mapping, so `ferm rsa --n ... --e 3 --c ...` invokes
+`small_e_root(ciphertext=..., e=3, modulus=...)` instead of passing an
+unexpected `c=` keyword.
 
 ## Callback-driven attacks
 
@@ -78,7 +97,8 @@ select([oracle_attack], include_oracles=True)    # [padding_oracle]
 
 1. Keep the function module-level and give it a docstring with a doctest.
 2. Add an `Attack` entry to `ATTACKS` with `input_types`, `cost` and
-   `preconditions`.
+   `preconditions`. If the function's parameter names differ from the logical
+   fields, add `arguments=(("c", "ciphertext"), ...)`.
 3. List optional dependencies as importable module names, e.g.
    `optional_deps=("fpylll",)`.
 4. Add a known-answer test; `tests/test_registry.py` asserts that every

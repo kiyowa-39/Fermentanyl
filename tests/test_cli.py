@@ -1,3 +1,4 @@
+import io
 import json
 import unicodedata
 from pathlib import Path
@@ -44,6 +45,104 @@ def test_solve_raw_exit_status(tmp_path, capsys):
     target.write_bytes(b"\x00\x01\xff")
     assert main(["solve", str(target)]) == 1
     assert "kind: raw" in capsys.readouterr().out
+
+
+def test_solve_reads_standard_input_when_path_is_omitted(monkeypatch, capsys):
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.TextIOWrapper(io.BytesIO(b"ZmxhZ3tmZXJtZW50YW55bH0="), encoding="utf-8"),
+    )
+    assert main(["solve"]) == 0
+    output = capsys.readouterr().out
+    assert "kind: encoding" in output
+    assert "flag{fermentanyl}" in output
+
+
+def test_decode_command_lists_layers_and_candidates(tmp_path, capsys):
+    target = tmp_path / "challenge.txt"
+    target.write_text("ZmxhZ3t4fQ==")
+
+    assert main(["decode", str(target)]) == 0
+    output = capsys.readouterr().out
+    assert "flag{x}" in output
+    assert "steps: base64" in output
+
+    assert main(["decode", str(target), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["steps"] == ["base64"]
+    assert payload["text"] == "flag{x}"
+
+    assert main(["decode", str(target), "--all", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["candidates"][0]["kind"] == "base64"
+    assert payload["candidates"][0]["text"] == "flag{x}"
+
+    assert main(["decode", str(target), "--raw"]) == 0
+    assert capsys.readouterr().out == "flag{x}"
+
+    assert main(["decode", str(target), "--all", "--raw"]) == 2
+    assert "cannot be combined" in capsys.readouterr().err
+
+
+def test_flag_command_first_all_and_custom_patterns(tmp_path, capsys):
+    target = tmp_path / "notes.txt"
+    target.write_text("noise flag{one} CTF{two}")
+
+    assert main(["flag", str(target)]) == 0
+    assert capsys.readouterr().out.strip() == "flag{one}"
+
+    assert main(["flag", str(target), "--all"]) == 0
+    assert capsys.readouterr().out.split() == ["flag{one}", "CTF{two}"]
+
+    assert main(["flag", str(target), "--all", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {"flags": ["flag{one}", "CTF{two}"], "count": 2}
+
+    target.write_text("HTB{wine} and KEY=abc123")
+    assert main(["flag", str(target), "--prefix", "HTB", "--no-defaults"]) == 0
+    assert capsys.readouterr().out.strip() == "HTB{wine}"
+
+    assert (
+        main(
+            [
+                "flag",
+                str(target),
+                "--pattern",
+                r"KEY=\w+",
+                "--no-defaults",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.strip() == "KEY=abc123"
+
+    assert main(["flag", str(target), "--no-defaults"]) == 2
+    assert "no flag patterns" in capsys.readouterr().err
+
+
+def test_rsa_file_extracts_values(tmp_path, capsys):
+    target = tmp_path / "challenge.txt"
+    target.write_text("n = 1022117\ne = 17\nc = 2790")
+    assert main(["rsa", "--file", str(target)]) == 0
+    output = capsys.readouterr().out
+    assert "fermat_factor" in output
+    assert "(1009, 1013)" in output
+
+
+def test_rsa_registry_maps_challenge_fields_to_parameters():
+    message = 424242
+    modulus = 1009 * 1013 * 1019
+    result = run_attacks({"n": modulus, "e": 3, "c": message**3})
+    small_e = next(item for item in result.tried if item.attack == "small_e_root")
+    assert small_e.succeeded
+    assert small_e.value == message
+
+    moduli = [3233, 3299, 3467]
+    ciphertexts = [pow(42, 3, value) for value in moduli]
+    hastad = run_attacks({"n": moduli, "e": 3, "c": ciphertexts})
+    attempt = next(item for item in hastad.tried if item.attack == "hastad_broadcast")
+    assert attempt.succeeded
+    assert attempt.value == 42
 
 
 def test_rsa_fermat_and_json(capsys):
@@ -230,6 +329,8 @@ def test_help_overview_and_no_command(capsys):
     assert "🍇 fermentanyl" in output
     assert "ferm help flags" in output
     assert "solve (s)" in output
+    assert "decode (dec, d)" in output
+    assert "flag (fl)" in output
 
     assert main([]) == 0
     assert "ferm help flags" in capsys.readouterr().out
