@@ -416,6 +416,10 @@ def hastad_broadcast(
         >>> hastad_broadcast(cts, 3, moduli)
         42
     """
+    if isinstance(ciphertexts, (int, bytes, bytearray)) or isinstance(moduli, int):
+        raise AttackNotApplicable(
+            "Hastad needs sequences of ciphertexts and moduli, not single values"
+        )
     if len(ciphertexts) != len(moduli):
         raise ValueError("ciphertexts and moduli must have the same length")
     if e <= 0:

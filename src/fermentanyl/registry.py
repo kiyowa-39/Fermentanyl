@@ -66,6 +66,9 @@ class Attack:
         preconditions: Human-readable notes on when the attack can work.
         needs_oracle: ``True`` when the attack needs a live callback.  The
             solver skips those because it cannot build one on its own.
+        arguments: Pairs mapping a logical challenge field to the actual
+            keyword parameter name.  Most functions already use the field name;
+            this covers aliases such as ``"c" -> "ciphertext"``.
 
     Example:
         >>> fermat = get("fermat_factor")
@@ -73,6 +76,8 @@ class Attack:
         ('rsa', 'cheap', ('n',))
         >>> fermat.available
         True
+        >>> get("small_e_root").parameter("c")
+        'ciphertext'
     """
 
     name: str
@@ -84,6 +89,7 @@ class Attack:
     optional_deps: tuple[str, ...] = ()
     preconditions: tuple[str, ...] = ()
     needs_oracle: bool = False
+    arguments: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name or not isinstance(self.name, str):
@@ -100,6 +106,34 @@ class Attack:
             raise ValueError(f"{self.name}: input_types must not be empty")
         if isinstance(self.optional_deps, str) or isinstance(self.input_types, str):
             raise TypeError(f"{self.name}: use tuples, not bare strings")
+        if isinstance(self.arguments, str):
+            raise TypeError(f"{self.name}: arguments must be a tuple of pairs")
+        sources: set[str] = set()
+        for item in self.arguments:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise TypeError(f"{self.name}: arguments must be (field, parameter)")
+            source, target = item
+            if not all(isinstance(part, str) and part for part in (source, target)):
+                raise ValueError(f"{self.name}: argument names must be non-empty")
+            if source not in self.input_types:
+                raise ValueError(
+                    f"{self.name}: argument {source!r} is not in input_types"
+                )
+            if source in sources:
+                raise ValueError(f"{self.name}: duplicate argument mapping {source!r}")
+            sources.add(source)
+
+    def parameter(self, field: str) -> str:
+        """Return the keyword parameter used for logical ``field``.
+
+        Example:
+            >>> get("hastad_broadcast").parameter("n")
+            'moduli'
+        """
+        for source, target in self.arguments:
+            if source == field:
+                return target
+        return field
 
     @property
     def cost_rank(self) -> int:
@@ -132,6 +166,7 @@ class Attack:
             "optional_deps": list(self.optional_deps),
             "preconditions": list(self.preconditions),
             "needs_oracle": self.needs_oracle,
+            "arguments": dict(self.arguments),
             "available": self.available,
         }
 
@@ -171,6 +206,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("c", "e", "n"),
         cost="cheap",
         preconditions=("m**e < n",),
+        arguments=(("c", "ciphertext"), ("n", "modulus")),
     ),
     Attack(
         name="common_modulus_attack",
@@ -189,6 +225,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("c", "e", "n"),
         cost="moderate",
         preconditions=("at least e ciphertexts", "pairwise-coprime moduli"),
+        arguments=(("c", "ciphertexts"), ("n", "moduli")),
     ),
     Attack(
         name="lcg_recover",
@@ -270,9 +307,10 @@ ATTACKS: tuple[Attack, ...] = (
         category="prng",
         func=prng.seed_search,
         summary="Brute-force a toy generator seed.",
-        input_types=("outputs",),
+        input_types=("generator", "outputs"),
         cost="expensive",
         preconditions=("small seed range", "outputs from a supported generator"),
+        arguments=(("outputs", "observed"),),
     ),
     Attack(
         name="mask_attack",
@@ -282,6 +320,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("digest", "mask"),
         cost="expensive",
         preconditions=("hashcat mask syntax",),
+        arguments=(("digest", "target"),),
     ),
     Attack(
         name="rule_attack",
@@ -291,6 +330,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("digest", "rules", "wordlist"),
         cost="expensive",
         preconditions=("hashcat rule syntax",),
+        arguments=(("digest", "target"),),
     ),
     Attack(
         name="jwt_crack",
@@ -352,7 +392,7 @@ ATTACKS: tuple[Attack, ...] = (
         category="rsa",
         func=rsa.factor_with_known_bits,
         summary="Coppersmith factorisation from the high bits of one prime.",
-        input_types=("n", "p_high"),
+        input_types=("n", "p_high", "unknown_bits"),
         cost="expensive",
         optional_deps=("fpylll",),
         preconditions=(
@@ -368,6 +408,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("c", "p", "q"),
         cost="cheap",
         preconditions=("p and q are known primes",),
+        arguments=(("c", "ciphertext"),),
     ),
     Attack(
         name="paillier_decrypt",
@@ -377,6 +418,7 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("c", "n", "lam", "mu"),
         cost="cheap",
         preconditions=("Paillier private values are known",),
+        arguments=(("c", "ciphertext"),),
     ),
     Attack(
         name="small_e_signature_forgery",
@@ -460,7 +502,7 @@ ATTACKS: tuple[Attack, ...] = (
         category="aes",
         func=aes.chacha20_poly1305_nonce_reuse,
         summary="Recover plaintext XOR from a reused ChaCha20-Poly1305 nonce.",
-        input_types=("ciphertexts",),
+        input_types=("ciphertext1", "ciphertext2"),
         cost="cheap",
         preconditions=("two equal-length messages under one nonce",),
     ),
@@ -490,6 +532,10 @@ ATTACKS: tuple[Attack, ...] = (
         input_types=("ciphertext", "plaintext", "size"),
         cost="cheap",
         preconditions=("at least size**2 known letters", "invertible block matrix"),
+        arguments=(
+            ("ciphertext", "known_ciphertext"),
+            ("plaintext", "known_plaintext"),
+        ),
     ),
     Attack(
         name="beaufort_break",

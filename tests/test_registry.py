@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import pickle
 
@@ -99,6 +100,13 @@ def test_entries_are_well_formed():
         assert not attack.needs_oracle
         assert attack.func.__module__ in modules
         assert attack.func.__name__ == attack.name
+
+
+def test_argument_mappings_match_real_parameters():
+    for attack in attacks():
+        parameters = inspect.signature(attack.func).parameters
+        for field in attack.input_types:
+            assert attack.parameter(field) in parameters
 
 
 def test_functions_are_module_level_and_picklable():
@@ -257,6 +265,10 @@ def test_get_reports_known_names():
         ({"func": 42}, TypeError),
         ({"input_types": ()}, ValueError),
         ({"input_types": "n"}, TypeError),
+        ({"arguments": "n"}, TypeError),
+        ({"arguments": (("x", "y"),)}, ValueError),
+        ({"arguments": (("n", ""),)}, ValueError),
+        ({"arguments": (("n", "x"), ("n", "y"))}, ValueError),
     ],
 )
 def test_attack_validates_metadata(overrides, error):
@@ -268,6 +280,7 @@ def test_as_dict_is_json_serialisable():
     payload = get("wiener_attack").as_dict()
     assert payload["name"] == "wiener_attack"
     assert payload["input_types"] == ["e", "n"]
+    assert payload["arguments"] == {}
     assert payload["needs_oracle"] is False
     assert payload["available"] is True
     json.dumps(payload)
