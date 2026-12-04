@@ -147,9 +147,12 @@ def _parse_json(
     compact = "".join(stripped.split())
     if len(compact) < 8:
         return None
-    padded = compact + "=" * (-len(compact) % 4)
+    # Accept both the standard and URL-safe alphabets without relying on
+    # ``altchars`` (which rejects standard '+'/'/' characters on newer Pythons).
+    normalised = compact.replace("-", "+").replace("_", "/")
+    padded = normalised + "=" * (-len(normalised) % 4)
     try:
-        raw = base64.b64decode(padded, altchars=b"-_", validate=True)
+        raw = base64.b64decode(padded, validate=True)
     except (binascii.Error, ValueError):
         return None
     try:
@@ -186,14 +189,16 @@ def _rsa_values(data: Mapping[str, Any]) -> dict[str, int]:
 
 
 def extract_rsa(data: str | bytes | bytearray | memoryview) -> dict[str, int]:
-    """Collect RSA integers from labelled text, JSON or Base64-wrapped JSON.
+    """Collect RSA integers from keys, labelled text, JSON or Base64 JSON.
+
+    PEM and DER keys contribute ``n``/``e`` (and ``d``/``p``/``q`` for a private
+    key).  Text values override JSON values when both are present.
 
     Args:
-        data: Challenge text or bytes.
+        data: Challenge text, JSON, a PEM block or raw DER bytes.
 
     Returns:
-        Known RSA fields as integers.  Text values override JSON values when
-        both are present.
+        Known RSA fields as integers.
 
     Example:
         >>> extract_rsa("p = 61\\nq = 53\\ne = 17\\nn = 3233")["p"]
@@ -202,6 +207,15 @@ def extract_rsa(data: str | bytes | bytearray | memoryview) -> dict[str, int]:
         True
     """
     values: dict[str, int] = {}
+    key = extract_key(data)
+    if key is not None:
+        values.update({"n": key.n, "e": key.e})
+        if isinstance(key, RSAPrivateKey):
+            values["d"] = key.d
+            if key.p is not None:
+                values["p"] = key.p
+            if key.q is not None:
+                values["q"] = key.q
     parsed = _parse_json(data)
     if parsed is not None:
         values.update(_rsa_values(parsed[0]))

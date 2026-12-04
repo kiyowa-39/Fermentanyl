@@ -18,6 +18,22 @@ def test_base58_roundtrip_and_known_vector():
         dec.base58_decode("0OIl")
 
 
+def test_base32_and_url_helpers():
+    payload = b"flag{base32}"
+    encoded = dec.base32_encode(payload)
+    assert encoded == base64.b32encode(payload).decode("ascii")
+    assert dec.base32_decode(encoded) == payload
+    assert dec.base32_decode(encoded.rstrip("=").lower()) == payload
+    assert dec.base32_decode("") == b""
+    with pytest.raises(ValueError):
+        dec.base32_decode("!!!!")
+
+    assert dec.url_encode("flag{url}") == "flag%7Burl%7D"
+    assert dec.url_decode("flag%7Burl%7D") == "flag{url}"
+    assert dec.url_encode(b"\xff") == "%FF"
+    assert dec.url_decode(b"a+b%20c") == "a+b c"
+
+
 def test_base62_roundtrip_and_custom_alphabet():
     for payload in (b"", b"\x00", b"\x00\x00hi", b"flag{base62}", bytes(range(64))):
         assert dec.base62_decode(dec.base62_encode(payload)) == payload
